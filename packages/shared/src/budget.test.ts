@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { planBudget, prepareBudget, preferredBrand, type BudgetOption } from './budget.ts';
+import { budgetInstrument, planBudget, prepareBudget, preferredBrand, type BudgetOption, type BudgetPlan } from './budget.ts';
+import { budgetReference } from './budget-reference.ts';
 import type { Build, BuildSlot } from './compat.ts';
 import { budgetGamingScore, budgetGpuScore, budgetIgpuScore } from './perf.ts';
 import type { Offer, Specs } from './types.ts';
@@ -1078,5 +1079,312 @@ describe('motor V6: configuração final, somar em vez de trocar, adequação e 
     const b = planBudget({ budget: 9000, res: '1440p', hz: 144 }, catalog());
     expect(a.stats?.candidates).toBeGreaterThan(0);
     expect(a.stats).toEqual(b.stats);
+  });
+});
+
+describe('motor V7: adequação de todas as alternativas, confiabilidade, utilidade técnica e econômica, capacidade', () => {
+  const ddr5 = (cap: number, price: number, modules = 2) => offer({ memory: 'ddr5', ramCapacity: cap, ramModules: modules, ramSpeed: 6000 }, price);
+  const nvme = (cap: number, price: number) => offer({ ssdInterface: 'nvme', ssdForm: 'm2', ssdCapacity: cap }, price);
+  const insufficient = (o: BudgetOption) => Object.values(o.adequacy ?? {}).filter((a) => a === 'insufficient').length;
+  /** Catálogo com placa topo muito cara (o caso do R$ 100 mil): memória de 16 e 32 GB e SSD de 500 GB a 2 TB. */
+  const topCatalog = () => {
+    const base = catalog();
+    return { ...base,
+      ram: [...base.ram, ddr5(16, 400)],
+      ssd: [...base.ssd, nvme(2000, 700)],
+      gpu: [...base.gpu.map((g) => g.specs.gpuModel === 'RTX 5080' ? { ...g, specs: { ...g.specs, vram: 16 } } : g), gpu('RTX 5090', 60000, { gpuLength: 330, vram: 32 })],
+      psu: [...base.psu, offer({ watts: 1300, efficiency: 'gold' }, 1400)],
+    };
+  };
+
+  it('a alternativa de maior desempenho passa pelo mesmo equilíbrio: com folga, não sai com 16 GB e SSD de 500 GB', () => {
+    const evaluate = prepareBudget({ res: '4k', hz: 144 }, topCatalog());
+    const p = evaluate(100000);
+    expect(p.status).toBe('ok');
+    const top = [p, ...p.alternatives].find((o) => o.reason === 'max-performance');
+    expect(top).toBeDefined();
+    expect(top!.parts.gpu?.offer.specs.gpuModel).toBe('RTX 5090');
+    // A placa de 32 GB de memória de vídeo pede 32 GB de conforto e a configuração, 1 TB: a V6 pegava a mais barata de mesmo índice.
+    expect(top!.final?.ramGb).toBeGreaterThanOrEqual(32);
+    expect(top!.final?.storageGb).toBeGreaterThanOrEqual(1000);
+    expect(insufficient(top!)).toBe(0);
+    // Entre as de mesmo processador, placa de vídeo e índice, nenhuma tem menos insuficiências, nem mais utilidade com as mesmas.
+    const same = evaluate.options().filter((o) => o.total <= 100000 && o.objective === top!.objective &&
+      o.parts.cpu?.offer.specs.cpuModel === top!.parts.cpu?.offer.specs.cpuModel && o.parts.gpu?.offer.specs.gpuModel === 'RTX 5090');
+    for (const o of same) {
+      expect(insufficient(o)).toBeGreaterThanOrEqual(insufficient(top!));
+      if (insufficient(o) === insufficient(top!)) expect(o.utility!).toBeLessThanOrEqual(top!.utility! + 1e-4);
+    }
+  });
+
+  it('fonte: só a recomendação do fabricante da placa de vídeo, com os conectores declarados, confirma; a estimativa fica "estimated"', () => {
+    const offers = catalog();
+    const sheetGpu = (gpuPsu?: number) => gpu('RTX 4070', 3500, { gpuLength: 280, ...(gpuPsu ? { gpuPsu } : {}) });
+    const declared = sheetGpu(650);
+    declared.sheet = { powerConnectors: '1x 8 pinos' };
+    const psus = [offer({ watts: 750, efficiency: 'gold' }, 450, { sheet: { pcie8: 2 } })];
+    const confirmed = planBudget({ budget: 12000, res: '1440p', hz: 144 }, { ...offers, gpu: [declared], psu: psus });
+    expect(confirmed.status).toBe('ok');
+    expect(confirmed.adequacy?.psu).toBe('confirmed');
+    expect(confirmed.checks?.find((c) => c.check === 'psu-watts')).toMatchObject({ result: 'confirmed', basis: 'declared' });
+    const estimated = planBudget({ budget: 12000, res: '1440p', hz: 144 }, { ...offers, gpu: [sheetGpu()], psu: psus });
+    expect(estimated.adequacy?.psu).toBe('estimated');
+    expect(estimated.checks?.find((c) => c.check === 'psu-watts')).toMatchObject({ result: 'estimated', basis: 'reference' });
+    // Sem saber os conectores que a placa pede, a parte não é confirmada.
+    expect(estimated.checks?.find((c) => c.check === 'psu-connectors')?.result).toBe('unknown');
+  });
+
+  it('cooler: "cooling-estimate" só quando a adequação não é confirmada (antes, em todo cooler comprado)', () => {
+    const p = planBudget({ budget: 9000, res: '1440p', hz: 144 }, catalog());
+    expect(p.status).toBe('ok');
+    if (p.parts.cooler) {
+      expect(p.adequacy?.cooler).toBe('confirmed');
+      expect(p.notes).not.toContain('cooling-estimate');
+    }
+    const built = { ...catalog(), cooler: [offer({ coolerType: 'air', coolerSockets: ['AM4', 'AM5'] }, 120, { sheet: { heatpipes: 4, fanMm: 120, fans: 1 } })] };
+    const q = planBudget({ budget: 9000, res: '1440p', hz: 144 }, built);
+    if (q.parts.cooler) {
+      expect(q.adequacy?.cooler).toBe('estimated');
+      expect(q.notes).toContain('cooling-estimate');
+    }
+  });
+
+  it('VRM: dissipador e fases são construção (estimada); só o ensaio do modelo confirma', () => {
+    const offers = catalog();
+    offers.motherboard = offers.motherboard.map((b) => b.specs.socket === 'AM5' ? { ...b, sheet: { vrmHeatsink: true, vrmPhases: '12+2+1' } } : b);
+    const p = planBudget({ budget: 9000, res: '1440p', hz: 144 }, { ...offers, cpu: [offers.cpu[3]!] });
+    expect(p.status).toBe('ok');
+    expect(p.adequacy?.vrm).toBe('estimated');
+    expect(p.checks?.find((c) => c.check === 'vrm-load')).toMatchObject({ result: 'estimated', basis: 'declared' });
+  });
+
+  it('compatibilidade física: "unverified" quando alguma medida falta; nunca confirmada por padrão', () => {
+    const p = planBudget({ budget: 9000, res: '1440p', hz: 144 }, catalog());
+    expect(p.status).toBe('ok');
+    // O catálogo não informa a altura dos coolers nem o comprimento de todas as placas.
+    expect(p.compatibility).toBe('unverified');
+    expect(p.checks?.some((c) => c.part === 'case' && c.result === 'unknown' && c.basis === 'missing')).toBe(true);
+  });
+
+  it('upgrade só de SSD: a utilidade técnica sobe (mesma base antes e depois), mesmo quando a econômica cai pelo custo', () => {
+    const owned: Build = {
+      cpu: { specs: { cpuBrand: 'amd', cpuLine: 'Ryzen 7', cpuModel: '7800X3D', socket: 'AM5', tdp: 120 } },
+      motherboard: { specs: { chipset: 'B650', socket: 'AM5', formFactor: 'atx', memory: 'ddr5', memorySlots: 4, m2Slots: 2 } },
+      gpu: { specs: { gpuMaker: 'nvidia', gpuModel: 'RTX 5080', vram: 16 } },
+      psu: { specs: { watts: 850, efficiency: 'gold', atx: '3.0' } },
+      ram: { specs: { memory: 'ddr5', ramCapacity: 32, ramModules: 2, ramSpeed: 6000 } },
+      ssd: { specs: { ssdInterface: 'sata', ssdForm: '2.5', ssdCapacity: 480 } },
+    };
+    const p = planBudget({ budget: 2000, res: '1440p', owned }, catalog());
+    expect(p.status).toBe('ok');
+    expect(p.parts.ssd).toBeDefined();
+    expect(p.technicalUtility!).toBeGreaterThan(p.current!.technicalUtility!);
+    const parts = p.utilityParts!;
+    expect(parts.cost).toBeLessThan(0);
+    expect(parts.performance + parts.capacity + parts.quality + parts.preference).toBeCloseTo(p.technicalUtility!, 3);
+    expect(p.technicalUtility! + parts.cost).toBeCloseTo(p.utility!, 3);
+  });
+
+  it('configuração final: 2 pentes de 8 GB são 16 GB (capacidade × unidades), com os pentes e os discos', () => {
+    const owned: Build = {
+      cpu: { specs: { cpuBrand: 'amd', cpuLine: 'Ryzen 5', cpuModel: '5600', socket: 'AM4', tdp: 65 } },
+      motherboard: { specs: { chipset: 'B550', socket: 'AM4', formFactor: 'matx', memory: 'ddr4' } },
+      gpu: { specs: { gpuMaker: 'nvidia', gpuModel: 'GTX 1660 Super' } },
+      psu: { specs: { watts: 750, efficiency: 'gold' } },
+      ram: { specs: { memory: 'ddr4', ramCapacity: 8, ramModules: 1, ramSpeed: 3200 }, qty: 2 },
+      ssd: { specs: { ssdInterface: 'nvme', ssdCapacity: 1000 } },
+    };
+    const p = planBudget({ budget: 6000, res: '1080p', owned }, { ...catalog(), cpu: [], motherboard: [] });
+    expect(p.status).toBe('ok');
+    if (!p.parts.ram) {
+      expect(p.final?.ramGb).toBe(16);
+      expect(p.final?.ramModules).toBe(2);
+    }
+    expect(p.final?.drives?.length).toBeGreaterThan(0);
+    // Disco sem capacidade informada não vira zero: fica marcado como desconhecido.
+    const unknownSsd = planBudget({ budget: 6000, res: '1080p', owned: { ...owned, ssd: { specs: { ssdInterface: 'nvme' } } } }, { ...catalog(), cpu: [], motherboard: [] });
+    if (unknownSsd.status === 'ok' && !unknownSsd.parts.ssd) expect(unknownSsd.final?.unknown).toContain('storage');
+  });
+
+  it('capacidade: a busca considera 128 GB (kit de 4 pentes em placa de 4 slots) e SSD de 4 TB, sem obrigar', () => {
+    const offers = catalog();
+    offers.cpu = [amd('Ryzen 9', '7950X', 'AM5', { tdp: 170, cores: 16, threads: 32, igpu: true }, 3500)];
+    offers.motherboard = [offer({ socket: 'AM5', chipset: 'X670', memory: 'ddr5', formFactor: 'atx', memorySlots: 4, m2Slots: 2 }, 1200, { sheet: { vrmHeatsink: true, vrmPhases: '14+2+1' } })];
+    offers.ram = [ddr5(32, 800), ddr5(64, 1600), ddr5(128, 3200, 4)];
+    offers.ssd = [nvme(1000, 350), nvme(2000, 700), nvme(4000, 1500)];
+    offers.cooler = [offer({ coolerType: 'water', coolerSockets: ['AM5'], radiator: 360, coolerTdp: 300 }, 600)];
+    const options = prepareBudget({ res: '1080p', profile: 'productivity', workload: 'dev' }, offers).options();
+    expect(options.some((o) => o.final?.ramGb === 128)).toBe(true);
+    expect(options.some((o) => o.final?.storageGb === 4000)).toBe(true);
+    // Jogos também chegam a 4 TB (a V6 parava em 2 TB).
+    const games = prepareBudget({ res: '1440p', hz: 144 }, { ...catalog(), ssd: [nvme(1000, 350), nvme(4000, 1500)] }).options();
+    expect(games.some((o) => o.final?.storageGb === 4000)).toBe(true);
+  });
+
+  it('memória e SSD juntos: o conforto de memória da placa de 16 GB não corta o SSD de 1 TB para 512 GB', () => {
+    const offers = { ...catalog(), ram: [...catalog().ram, ddr5(16, 400)], gpu: [gpu('RTX 5080', 7000, { gpuLength: 330, vram: 16 })] };
+    const evaluate = prepareBudget({ res: '1440p', hz: 144 }, offers);
+    // Só as montagens com a placa de 16 GB (a mais barata com 16 GB e 1 TB seria a de vídeo integrado, que não tem o conforto).
+    const with1tb = evaluate.options().filter((o) => o.parts.gpu?.offer.specs.gpuModel === 'RTX 5080' && o.final?.ramGb === 16 && o.final?.storageGb === 1000)
+      .sort((a, b) => a.total - b.total)[0];
+    expect(with1tb).toBeDefined();
+    // Cabe 32 GB com 500 GB (+R$ 270), mas não 32 GB com 1 TB (+R$ 400).
+    const p = evaluate(with1tb!.total + 300);
+    expect(p.status).toBe('ok');
+    expect(p.final?.storageGb).toBeGreaterThanOrEqual(1000);
+    expect(p.adequacy?.storage).toBe('confirmed');
+  });
+
+  it('preferência: empate e pequena desvantagem mudam a recomendada; grande desvantagem vira alternativa; sem a marca, nada trava', () => {
+    const amdGpu = (price: number) => offer({ gpuMaker: 'amd', gpuModel: 'RX 9070 XT', gpuLength: 300 }, price);
+    const req = { budget: 14000, res: '1440p', hz: 144, preferences: { gpu: 'amd' } } as const;
+    const at = (price: number) => ({ ...catalog(), gpu: [gpu('RTX 5070 Ti', 4500, { gpuLength: 300 }), amdGpu(price)] });
+    expect(planBudget(req, at(4500)).parts.gpu?.offer.specs.gpuMaker).toBe('amd');
+    expect(planBudget(req, at(4800)).parts.gpu?.offer.specs.gpuMaker).toBe('amd');
+    const far = planBudget(req, at(6500));
+    expect(far.parts.gpu?.offer.specs.gpuMaker).toBe('nvidia');
+    const pref = far.alternatives.find((o) => o.reason === 'preference');
+    expect(pref?.parts.gpu?.offer.specs.gpuMaker).toBe('amd');
+    // Indisponível: monta com a outra marca, sem alternativa de preferência.
+    const none = planBudget(req, { ...catalog(), gpu: [gpu('RTX 5070 Ti', 4500, { gpuLength: 300 })] });
+    expect(none.status).toBe('ok');
+    expect(none.alternatives.some((o) => o.reason === 'preference')).toBe(false);
+    // Exigência impossível: não monta com outra marca.
+    const required = planBudget({ budget: 14000, res: '1440p', hz: 144, requiredBrands: { gpu: 'amd' } }, { ...catalog(), gpu: [gpu('RTX 5070 Ti', 4500, { gpuLength: 300 })] });
+    expect(required.status).not.toBe('ok');
+  });
+
+  it('IA local: memória de vídeo acima de 16 GB continua valendo (retorno decrescente)', () => {
+    // A de 16 GB mais barata (senão a de 32 GB a dominaria e ela sairia antes da busca).
+    const offers = { ...catalog(), gpu: [gpu('RTX 5090', 9000, { gpuLength: 330, vram: 32 }), gpu('RTX 5090', 8000, { gpuLength: 330, vram: 16 })],
+      psu: [...catalog().psu, offer({ watts: 1300, efficiency: 'gold' }, 1400)] };
+    const options = prepareBudget({ res: '1080p', profile: 'productivity', workload: 'ai' }, offers).options();
+    const best = (vram: number) => Math.max(...options.filter((o) => o.parts.gpu?.offer.specs.vram === vram).map((o) => o.objective!));
+    expect(best(32)).toBeGreaterThan(best(16));
+  });
+
+  it('poda segura: a placa de vídeo dominada (mais cara, mais lenta, mesma ficha) sai antes da busca e o plano não muda', () => {
+    const offers = catalog();
+    // RTX 2060 mais cara que a RTX 3060, mais lenta e com consumo declarado maior: nenhuma montagem com ela seria melhor.
+    const dominated = { ...offers, gpu: [...offers.gpu, gpu('RTX 2060', 2500, { gpuTdp: 250 })] };
+    const a = planBudget({ budget: 9000, res: '1440p', hz: 144 }, offers);
+    const b = planBudget({ budget: 9000, res: '1440p', hz: 144 }, dominated);
+    expect(b.stats?.pruned?.dominatedGpus).toBeGreaterThan(0);
+    expect([b.total, b.objective, b.utility]).toEqual([a.total, a.objective, a.utility]);
+  });
+
+  it('upgrade: as opções que não dependem da faixa de memória não se repetem entre as faixas', () => {
+    const owned: Build = {
+      cpu: { specs: { cpuBrand: 'amd', cpuLine: 'Ryzen 5', cpuModel: '5600', socket: 'AM4', tdp: 65 } },
+      motherboard: { specs: { chipset: 'B550', socket: 'AM4', formFactor: 'matx', memory: 'ddr4' } },
+      gpu: { specs: { gpuMaker: 'nvidia', gpuModel: 'GTX 1660 Super' } },
+      psu: { specs: { watts: 750, efficiency: 'gold' } },
+    };
+    const evaluate = prepareBudget({ res: '1080p', owned, profile: 'productivity' }, catalog());
+    const p = evaluate(8000);
+    expect(p.stats?.pruned?.duplicateUpgradeOptions).toBeGreaterThan(0);
+    const ids = evaluate.options().map((o) => JSON.stringify([o.total, o.objective, Object.entries(o.parts).map(([slot, x]) => `${slot}:${x?.offer.productKey}:${x?.qty ?? 1}`)]));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('referência exaustiva (catálogo sintético): o motor acha o maior índice e a maior utilidade viáveis', () => {
+    const points = budgetReference({ res: '1440p', hz: 144 }, catalog(), [3000, 5000, 9000, 15000, 30000], Date.parse('2026-11-24T12:00:00Z'));
+    for (const point of points) {
+      if (point.maxObjective === null) continue;
+      expect(point.objectiveGapPct).toBe(0);
+      expect(point.presentedBestGapPct).toBe(0);
+      expect(point.utilityGap!).toBeLessThanOrEqual(1e-4);
+      expect(point.frontierGapPct!).toBeGreaterThanOrEqual(0);
+    }
+    expect(points.some((p) => p.universe > 0 && p.frontierSize > 0)).toBe(true);
+  });
+
+  it('consistência: a recomendada é a mesma opção nas opções do motor (mesma utilidade, verificações e configuração final)', () => {
+    const evaluate = prepareBudget({ res: '1440p', hz: 144, profile: 'mixed' }, catalog());
+    const p = evaluate(9000);
+    const same = evaluate.options().find((o) => o.total === p.total && o.objective === p.objective && o.utility === p.utility);
+    expect(same).toBeDefined();
+    expect(same!.checks).toEqual(p.checks);
+    expect(same!.final).toEqual(p.final);
+    expect(same!.technicalUtility).toBe(p.technicalUtility);
+  });
+});
+
+describe('motor V8: menos trabalho, os mesmos resultados', () => {
+  const at = Date.parse('2026-11-24T12:00:00Z');
+
+  it('a instrumentação não muda nada no resultado e registra etapas e contadores', () => {
+    const offers = catalog();
+    const plain = prepareBudget({ res: '1440p', hz: 144, profile: 'mixed' }, offers, at);
+    const collector = budgetInstrument();
+    const traced = prepareBudget({ res: '1440p', hz: 144, profile: 'mixed' }, offers, at, collector);
+    for (const budget of [3000, 6000, 9000, 15000]) expect(traced(budget)).toEqual(plain(budget));
+    const report = collector.report();
+    for (const stage of ['catalog', 'cpu-gpu', 'candidates', 'support', 'sort', 'compatibility', 'plan']) expect(report.stages[stage]?.calls).toBeGreaterThan(0);
+    expect(report.stages.candidates!.items).toBe(plain(9000).stats!.candidates);
+    expect((report.counters['case-choice-hit'] ?? 0) + (report.counters['case-choice-miss'] ?? 0)).toBeGreaterThan(0);
+    collector.reset();
+    expect(collector.report()).toEqual({ stages: {}, counters: {} });
+  });
+
+  it('cache da escolha de gabinetes: a chave considera o comprimento da placa de vídeo (a longa nunca recebe o gabinete curto)', () => {
+    const offers = { ...catalog(), gpu: [gpu('RTX 4070', 3500, { gpuLength: 280 }), gpu('RTX 5080', 7000, { gpuLength: 330 })] };
+    const options = prepareBudget({ res: '1440p', hz: 144 }, offers, at).options();
+    const long = options.filter((o) => o.parts.gpu?.offer.specs.gpuModel === 'RTX 5080');
+    expect(long.length).toBeGreaterThan(0);
+    for (const o of long) expect(o.parts.case?.offer.specs.caseMaxGpu ?? Infinity).toBeGreaterThanOrEqual(330);
+    // A curta pode usar o gabinete de 300 mm (a mesma chave não serve às duas).
+    expect(options.some((o) => o.parts.gpu?.offer.specs.gpuModel === 'RTX 4070' && o.parts.case?.offer.specs.caseMaxGpu === 300)).toBe(true);
+  });
+
+  it('sem cache entre análises: outro catálogo (preço novo) dá outro resultado, e o motor anterior não muda', () => {
+    const offers = catalog();
+    const first = prepareBudget({ res: '1440p', hz: 144 }, offers, at);
+    const before = first(9000);
+    const cheaper = { ...offers, gpu: offers.gpu.map((g) => g.specs.gpuModel === before.parts.gpu?.offer.specs.gpuModel ? { ...g, priceCash: g.priceCash - 300 } : g) };
+    const second = prepareBudget({ res: '1440p', hz: 144 }, cheaper, at)(9000);
+    expect(second.total).toBeLessThan(before.total);
+    expect(first(9000)).toEqual(before);
+  });
+
+  it('determinismo: a ordem dos valores pedidos não muda nenhum plano (caches preguiçosos não vazam entre valores)', () => {
+    const budgets = [2500, 4000, 6000, 9000, 12000, 20000, 40000];
+    // O mesmo catálogo nos dois (cada chamada de catalog() cria produtos com outros ids).
+    const offers = catalog();
+    const up = prepareBudget({ res: '4k', hz: 144, profile: 'productivity' }, offers, at);
+    const down = prepareBudget({ res: '4k', hz: 144, profile: 'productivity' }, offers, at);
+    // As estatísticas de descarte são cumulativas no motor preparado (dependem da ordem das chamadas); o plano em si, não.
+    const strip = ({ stats: _stats, ...plan }: BudgetPlan) => plan;
+    const a = budgets.map((b) => strip(up(b)));
+    const b = [...budgets].reverse().map((v) => strip(down(v))).reverse();
+    expect(a).toEqual(b);
+  });
+
+  it('escala: gabinetes repetidos e mais caros (sem qualidade a mais) não aumentam as combinações nem mudam o plano', () => {
+    const offers = catalog();
+    const base = prepareBudget({ res: '1440p', hz: 144 }, offers, at);
+    const clones = offers.case.map((c) => offer({ ...c.specs }, c.priceCash + 50));
+    const bigger = prepareBudget({ res: '1440p', hz: 144 }, { ...offers, case: [...offers.case, ...clones] }, at);
+    const p = base(9000);
+    const q = bigger(9000);
+    expect(q.stats!.candidates).toBe(p.stats!.candidates);
+    expect([q.total, q.objective, q.utility]).toEqual([p.total, p.objective, p.utility]);
+  });
+
+  it('equilíbrio das alternativas igual à definição: menos insuficiências, depois mais utilidade (busca exaustiva sobre as opções)', () => {
+    const offers = { ...catalog(), ram: [...catalog().ram, offer({ memory: 'ddr5', ramCapacity: 16, ramModules: 2, ramSpeed: 6000 }, 400)],
+      gpu: [...catalog().gpu, gpu('RTX 5090', 60000, { gpuLength: 330, vram: 32 })], psu: [...catalog().psu, offer({ watts: 1300, efficiency: 'gold' }, 1400)] };
+    const evaluate = prepareBudget({ res: '4k', hz: 144 }, offers, at);
+    const all = evaluate.options();
+    const short = (o: BudgetOption) => Object.values(o.adequacy ?? {}).filter((a) => a === 'insufficient').length;
+    for (const budget of [20000, 70000, 100000]) {
+      const p = evaluate(budget);
+      for (const alt of p.alternatives.filter((o) => o.reason === 'max-performance')) {
+        const same = all.filter((o) => o.total <= budget && o.objective === alt.objective && o.parts.cpu?.offer.productKey === alt.parts.cpu?.offer.productKey &&
+          o.parts.gpu?.offer.productKey === alt.parts.gpu?.offer.productKey);
+        const fewest = Math.min(...same.map(short));
+        expect(short(alt)).toBe(fewest);
+      }
+    }
   });
 });

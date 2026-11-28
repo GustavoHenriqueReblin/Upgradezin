@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { BUILD_SLOTS, STORES, effectiveCash, prepareBudget, type BudgetMode, type BudgetOffer, type BudgetOption, type BudgetPlan, type BudgetProfile, type BudgetRequest, type Build, type BuildSlot, type StoreId } from '@upgradezin/shared';
+import { BUILD_SLOTS, STORES, budgetInstrument, budgetReference, effectiveCash, prepareBudget, type BudgetInstrumentReport, type BudgetMode, type BudgetOffer, type BudgetOption, type BudgetPlan, type BudgetProfile, type BudgetRequest, type Build, type BuildSlot, type StoreId } from '@upgradezin/shared';
 import { budgetOffers, budgetPlan } from '../budget.ts';
 import { openDb, type Db } from '../db/db.ts';
 import { backup, DatabaseSync } from '../db/sqlite.ts';
@@ -66,15 +66,33 @@ export function classifyOptions(options: BudgetOption[]): string[][] {
   });
 }
 
-/** Upgrade: custo (só o que compra), peças reaproveitadas, configuração final e índice antes e depois. */
+/**
+ * Upgrade: custo (só o que compra), peças reaproveitadas, configuração final e índice antes e depois. V7: cada peça final com a
+ * origem (comprada, mantida ou somada), as unidades, a capacidade por unidade e o total (a V6 escrevia a capacidade de um pente
+ * da memória atual, "8 GB" para 2 × 8 GB). A memória e o armazenamento finais vêm do motor (`final`), a mesma fonte da avaliação.
+ */
 function upgradeReport(option: BudgetOption, request: BudgetRequest) {
   const owned = request.owned;
   if (!owned) return null;
-  const name = (specs: Record<string, unknown> | undefined) => specs ? [specs.cpuLine, specs.cpuModel, specs.gpuModel, specs.chipset, specs.ramCapacity && `${specs.ramCapacity} GB`, specs.watts && `${specs.watts} W`].filter(Boolean).join(' ') || null : null;
+  const name = (specs: Record<string, unknown> | undefined) => specs ? [specs.cpuLine, specs.cpuModel, specs.gpuModel, specs.chipset, specs.watts && `${specs.watts} W`].filter(Boolean).join(' ') || null : null;
+  const ramAdded = option.notes.includes('ram-added');
+  const final = Object.fromEntries(BUILD_SLOTS.map((slot) => {
+    const part = option.parts[slot];
+    const mine = owned[slot];
+    if (!part && !mine) return [slot, null];
+    if (slot === 'ram') {
+      const bought = part ? { unitGb: part.offer.specs.ramCapacity ?? null, quantity: part.qty ?? 1, modulesPerUnit: part.offer.specs.ramModules ?? null } : null;
+      const kept = mine && (!part || ramAdded) ? { unitGb: mine.specs.ramCapacity ?? null, quantity: mine.qty ?? 1, modulesPerUnit: mine.specs.ramModules ?? null } : null;
+      return [slot, { source: part ? (ramAdded ? 'added' : 'bought') : mine ? 'kept' : null, title: part?.offer.title ?? null, bought, kept,
+        totalGb: option.final?.ramGb ?? null, modules: option.final?.ramModules ?? null }];
+    }
+    if (slot === 'ssd') return [slot, { source: part ? 'bought' : mine ? 'kept' : null, title: part?.offer.title ?? null, drives: option.final?.drives ?? [], totalGb: option.final?.storageGb ?? null }];
+    return [slot, part ? { source: 'bought', title: part.offer.title, quantity: part.qty ?? 1 } : mine ? { source: 'kept', title: name(mine.specs as Record<string, unknown>), quantity: mine.qty ?? 1 } : null];
+  }));
   return {
     costBrl: option.total,
     reused: BUILD_SLOTS.filter((slot) => owned[slot] && !option.parts[slot]),
-    final: Object.fromEntries(BUILD_SLOTS.map((slot) => [slot, option.parts[slot] ? option.parts[slot]!.offer.title : name(owned[slot]?.specs as Record<string, unknown> | undefined)])),
+    final,
     indexBefore: option.gain !== undefined && option.objective !== undefined ? Math.round((option.objective / (1 + option.gain)) * 100) / 100 : null,
     indexAfter: option.objective ?? null,
   };
@@ -141,14 +159,26 @@ export function evaluation(option: BudgetOption, request: BudgetRequest, referen
   const dCost = reference ? option.total - reference.total : 0;
   const before = current?.objective;
   const gain = before !== undefined ? index - before : undefined;
+  const checks = option.checks ?? [];
+  const technicalGain = current?.technicalUtility !== undefined && option.technicalUtility !== undefined ? round(option.technicalUtility - current.technicalUtility, 4) : null;
   return {
     utility: option.utility ?? null,
+    // V7: utilidade técnica (sem custo) e os componentes das duas.
+    technicalUtility: option.technicalUtility ?? null,
+    utilityParts: option.utilityParts ?? null,
     reason: option.reason ?? null,
     objectivePerKBrl: option.total > 0 ? round((gain ?? index) / (option.total / 1000)) : null,
     ramGb,
+    ramModules: option.final?.ramModules ?? null,
     ssdGb,
     storageKind: option.final?.storageKind ?? null,
+    drives: option.final?.drives ?? null,
+    unknownCapacity: option.final?.unknown ?? [],
     adequacy: option.adequacy ?? null,
+    // V7: verificações e origem da informação (declared, reference, estimate, missing), mais a compatibilidade física.
+    checks,
+    basisCount: Object.fromEntries((['declared', 'reference', 'estimate', 'missing'] as const).map((b) => [b, checks.filter((c) => c.basis === b).length])),
+    compatibility: option.compatibility ?? null,
     upgrade: before !== undefined && gain !== undefined && current ? {
       objectiveBefore: before,
       objectiveAfter: index,
@@ -157,7 +187,13 @@ export function evaluation(option: BudgetOption, request: BudgetRequest, referen
       gainPerKBrl: option.total > 0 ? round(gain / (option.total / 1000)) : null,
       utilityBefore: current.utility,
       utilityAfter: option.utility ?? null,
+      // Ganho da utilidade econômica (pode ser negativo numa melhoria só de capacidade: o custo entra e o índice não sobe).
       utilityGain: option.utility !== undefined ? round(option.utility - current.utility, 4) : null,
+      // V7: ganho técnico (a mesma base antes e depois; não cai pelo custo) e o retorno técnico por R$ 1.000 investidos.
+      technicalBefore: current.technicalUtility ?? null,
+      technicalAfter: option.technicalUtility ?? null,
+      technicalGain,
+      technicalReturnPerKBrl: technicalGain !== null && option.total > 0 ? round(technicalGain / (option.total / 1000), 4) : null,
       purchaseBrl: option.total,
       boughtRamGb: boughtRam,
       boughtSsdGb: boughtSsd,
@@ -260,7 +296,21 @@ export function simulatedPrice(offer: BudgetOffer, percent: number, now: number)
     ...(offer.reference && { reference: { ...offer.reference, price: scale(offer.reference.price) } }) };
 }
 
-function runExpanded(db: Db, now: number, stores: StoreId[]) {
+/** Percentil (0 a 1) de uma lista de tempos, pelo método do vizinho mais próximo; lista vazia dá 0. */
+export function percentile(values: number[], p: number) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))]!;
+}
+
+/** V8: resumo de tempos (mediana, P95, P99, máximo) para comparar versões do motor. */
+export function timingSummary(values: number[]) {
+  return { count: values.length, median: percentile(values, 0.5), p95: percentile(values, 0.95), p99: percentile(values, 0.99), max: values.length ? Math.max(...values) : 0 };
+}
+
+function runExpanded(db: Db, now: number, stores: StoreId[], instrument = false) {
+  // V8: com `--instrument`, o motor registra o tempo por etapa e os contadores (cache, validações, podas) por grupo.
+  const collector = instrument ? budgetInstrument() : undefined;
   const offers = loadAuditOffers(db, now, stores);
   const catalogOf = (mode: BudgetMode): AuditCatalog => Object.fromEntries(offers.get(mode)!);
   const scenarios: ReturnType<typeof auditResult>[] = [];
@@ -274,13 +324,28 @@ function runExpanded(db: Db, now: number, stores: StoreId[]) {
     /** V6: tempo de preparo do motor do grupo (a primeira chamada monta as combinações) e a memória usada a mais. */
     prepareMs: number;
     heapDeltaMb: number;
+    /**
+     * V8: preparo das combinações (prepareBudget) separado da primeira chamada (cache frio: ordenações e índices preguiçosos) e
+     * a mediana das outras (cache aquecido); memória (heap, RSS e externa) antes e depois do grupo; etapas e contadores do motor
+     * quando `--instrument`.
+     */
+    buildMs: number;
+    coldMs: number;
+    warmMedianMs: number;
+    memoryMb: { heapBefore: number; heapAfter: number; rssAfter: number; externalAfter: number };
+    instrument: BudgetInstrumentReport | null;
   }[] = [];
+  const mb = (n: number) => Math.round(n / 1048576);
   for (const mode of MODES) for (const profile of AUDIT_PROFILES) for (const res of RESOLUTIONS) for (const hz of AUDIT_RATES) {
     const inputs = { mode, profile, res, hz };
     const heapBefore = process.memoryUsage().heapUsed;
     const prepared = performance.now();
-    const evaluate = prepareBudget(inputs, catalogOf(mode), now);
-    const series: (typeof progression)[number] = { group: inputs, points: [], bestDecreases: [], prepareMs: 0, heapDeltaMb: 0 };
+    collector?.reset();
+    const evaluate = prepareBudget(inputs, catalogOf(mode), now, collector);
+    const buildMs = Math.round(performance.now() - prepared);
+    const series: (typeof progression)[number] = { group: inputs, points: [], bestDecreases: [], prepareMs: 0, heapDeltaMb: 0, buildMs, coldMs: 0, warmMedianMs: 0,
+      memoryMb: { heapBefore: mb(heapBefore), heapAfter: 0, rssAfter: 0, externalAfter: 0 }, instrument: null };
+    const warm: number[] = [];
     progression.push(series);
     let previous: number | undefined;
     let previousPlan: BudgetPlan | undefined;
@@ -295,7 +360,8 @@ function runExpanded(db: Db, now: number, stores: StoreId[]) {
       if (budget === AUDIT_BUDGETS[0]) {
         series.prepareMs = Math.round(performance.now() - prepared);
         series.heapDeltaMb = Math.round((process.memoryUsage().heapUsed - heapBefore) / 1048576);
-      }
+        series.coldMs = elapsed;
+      } else warm.push(elapsed);
       const score = plan.bestObjective;
       if (previous !== undefined && (score === undefined || score + 0.000001 < previous)) {
         series.bestDecreases.push({ budget, before: previous, after: score ?? 0 });
@@ -333,6 +399,10 @@ function runExpanded(db: Db, now: number, stores: StoreId[]) {
       previousBudget = budget;
       scenarios.push(row);
     }
+    series.warmMedianMs = percentile(warm, 0.5);
+    const memory = process.memoryUsage();
+    series.memoryMb = { ...series.memoryMb, heapAfter: mb(memory.heapUsed), rssAfter: mb(memory.rss), externalAfter: mb(memory.external) };
+    series.instrument = collector?.report() ?? null;
     // A cada 12 grupos (antes, a cada 684 cenários: com os orçamentos extremos, o grupo tem 61 e a conta nunca fechava).
     if (progression.length % 12 === 0) console.log(`${scenarios.length} cenários de orçamento concluídos (${progression.length} de ${MODES.length * AUDIT_PROFILES.length * RESOLUTIONS.length * AUDIT_RATES.length} grupos)`);
   }
@@ -416,6 +486,22 @@ function runExpanded(db: Db, now: number, stores: StoreId[]) {
     // V6: exigência de fabricante (a preferência já está acima).
     for (const cpu of ['amd', 'intel'] as const) run(`require-cpu-${cpu}`, { ...request, requiredBrands: { cpu } }, catalog);
     for (const gpu of ['amd', 'intel', 'nvidia'] as const) run(`require-gpu-${gpu}`, { ...request, requiredBrands: { gpu } }, catalog);
+    // V7: preferência sem nenhum produto da marca (a preferência não pode travar a montagem) e exigência impossível (sem a marca:
+    // o motor diz que não há como montar, nunca entrega outra marca).
+    for (const gpu of ['amd', 'intel', 'nvidia'] as const) {
+      const without = { ...catalog, gpu: (catalog.gpu ?? []).filter((o) => o.specs.gpuMaker !== gpu) };
+      run(`prefer-unavailable-gpu-${gpu}`, { ...request, preferences: { gpu } }, without);
+      run(`require-infeasible-gpu-${gpu}`, { ...request, requiredBrands: { gpu } }, without);
+    }
+    for (const cpu of ['amd', 'intel'] as const) {
+      const without = { ...catalog, cpu: (catalog.cpu ?? []).filter((o) => o.specs.cpuBrand !== cpu) };
+      run(`prefer-unavailable-cpu-${cpu}`, { ...request, preferences: { cpu } }, without);
+      run(`require-infeasible-cpu-${cpu}`, { ...request, requiredBrands: { cpu } }, without);
+    }
+    // V7: capacidade em orçamentos altos por carga (mais de 32 GB e de 2 TB só quando a utilidade justifica; nada obrigatório).
+    for (const workload of ['cpu', 'dev', 'video', 'gpu', 'ai'] as const) for (const budget of [50000, 100000]) {
+      run(`capacity-${workload}-${budget}`, { ...request, profile: 'productivity', workload, budget }, catalog);
+    }
     // V6: orçamentos extremos no pedido de referência.
     for (const budget of [40000, 50000, 75000, 100000]) run(`extreme-${budget}`, { ...request, budget }, catalog);
     for (const [level, baseBudget, graphics] of [['old', 3000, 'integrated'], ['mid', 6500, 'dedicated'], ['high', 15000, 'dedicated']] as const) {
@@ -435,13 +521,37 @@ function runExpanded(db: Db, now: number, stores: StoreId[]) {
       }
     }
   }
+  // V7: distância da solução ótima num catálogo reduzido (6 processadores e 6 placas de vídeo reais, espalhados pelo preço; as
+  // outras peças inteiras), contra a busca exaustiva por pares (budgetReference).
+  console.log(`${sensitivity.length} cenários de sensibilidade concluídos; referência exaustiva no catálogo reduzido...`);
+  const reference = MODES.flatMap((mode) => {
+    const catalog = reducedCatalog(catalogOf(mode), 6, now);
+    return (['games', 'mixed', 'productivity'] as const).map((profile) => {
+      const request = { mode, profile, res: '1440p' as const, hz: 144 };
+      const started = performance.now();
+      const points = budgetReference(request, catalog, REFERENCE_BUDGETS, now);
+      return { group: request, catalog: Object.fromEntries(BUILD_SLOTS.map((slot) => [slot, catalog[slot]?.length ?? 0])), elapsedMs: Math.round(performance.now() - started), points };
+    });
+  });
   const results = [...scenarios, ...sensitivity.map((test) => test.result), ...boundaries.flatMap(({ below, above }) => [below, above])];
+  // V8: tempos agregados (os cenários da progressão; a sensibilidade prepara o motor a cada pedido, então fica à parte).
+  const timing = {
+    scenarios: timingSummary(scenarios.map((s) => s.elapsedMs ?? 0)),
+    sensitivity: timingSummary(sensitivity.map((s) => s.result.elapsedMs ?? 0)),
+    prepare: timingSummary(progression.map((g) => g.prepareMs)),
+    build: timingSummary(progression.map((g) => g.buildMs)),
+    cold: timingSummary(progression.map((g) => g.coldMs)),
+    warmMedian: timingSummary(progression.map((g) => g.warmMedianMs)),
+    heapDeltaMb: timingSummary(progression.map((g) => g.heapDeltaMb)),
+    candidates: timingSummary(scenarios.map((s) => s.search?.candidates ?? 0)),
+  };
   return {
-    schemaVersion: 2,
+    schemaVersion: 4,
     scope: 'expanded',
     currency: 'BRL',
     catalogAsOf: new Date(now).toISOString(),
     activeStores: stores,
+    timing,
     totals: { scenarios: scenarios.length, sensitivity: sensitivity.length, boundaries: boundaries.length,
       byStatus: Object.fromEntries(['ok', 'too-low', 'no-data', 'no-gain'].map((s) => [s, results.filter((r) => r.status === s).length])),
       violations: results.reduce((n, r) => n + [r.recommendation, ...r.alternatives].reduce((m, o) => m + (o?.violations.length ?? 0), 0), 0) },
@@ -450,12 +560,84 @@ function runExpanded(db: Db, now: number, stores: StoreId[]) {
     discarded,
     scenarios,
     sensitivity,
+    reference,
   };
+}
+
+const REFERENCE_BUDGETS = [3000, 5000, 8000, 12000, 20000, 30000, 50000];
+
+/** O mínimo de um resultado do relatório que a comparação lê (serve para relatórios de versões anteriores). */
+interface ComparableOption { totalBrl: number; performance: { objectiveIndex: number | null }; parts: Record<string, { productKey: string | null; storeSku?: string | null; quantity?: number } | null>; evaluation?: { utility?: number | null; reason?: string | null } }
+interface ComparableResult { id: string; status: string; recommendation: ComparableOption | null; alternatives: ComparableOption[] }
+
+/**
+ * V8: compara dois relatórios expandidos (por exemplo, V7 e V8 no mesmo banco e com os mesmos parâmetros): para cada cenário e
+ * teste de sensibilidade com o mesmo id, se o status, as peças da recomendada e as alternativas (peças e motivo) são iguais, e
+ * as diferenças de total, índice e utilidade quando não são. Otimização só computacional deve dar zero diferenças.
+ */
+export function compareReports(before: { scenarios: ComparableResult[]; sensitivity: { id: string; result: ComparableResult }[] },
+  after: { scenarios: ComparableResult[]; sensitivity: { id: string; result: ComparableResult }[] }) {
+  const partsKey = (o: ComparableOption | null) => o ? JSON.stringify(Object.entries(o.parts).map(([slot, p]) => [slot, p?.productKey ?? p?.storeSku ?? null, p?.quantity ?? null])) : null;
+  const altKey = (list: ComparableOption[]) => JSON.stringify(list.map((o) => [partsKey(o), o.evaluation?.reason ?? null]));
+  const index = (r: typeof before) => new Map([...r.scenarios.map((s) => [`scenario:${s.id}`, s] as const), ...r.sensitivity.map((s) => [`sensitivity:${s.id}`, s.result] as const)]);
+  const a = index(before);
+  const b = index(after);
+  const differences: { id: string; status: [string, string]; totalDelta: number | null; objectiveDelta: number | null; utilityDelta: number | null; sameAlternatives: boolean }[] = [];
+  let matched = 0;
+  let sameRecommendation = 0;
+  let sameAlternatives = 0;
+  for (const [id, x] of a) {
+    const y = b.get(id);
+    if (!y) continue;
+    matched++;
+    const recSame = x.status === y.status && partsKey(x.recommendation) === partsKey(y.recommendation);
+    const altSame = altKey(x.alternatives) === altKey(y.alternatives);
+    if (recSame) sameRecommendation++;
+    if (altSame) sameAlternatives++;
+    if (!recSame || !altSame) {
+      const delta = (f: (o: ComparableOption) => number | null | undefined) => {
+        const p = x.recommendation ? f(x.recommendation) : null;
+        const q = y.recommendation ? f(y.recommendation) : null;
+        return typeof p === 'number' && typeof q === 'number' ? Math.round((q - p) * 10000) / 10000 : null;
+      };
+      differences.push({ id, status: [x.status, y.status], totalDelta: delta((o) => o.totalBrl), objectiveDelta: delta((o) => o.performance.objectiveIndex),
+        utilityDelta: delta((o) => o.evaluation?.utility), sameAlternatives: altSame });
+    }
+  }
+  return { matched, onlyBefore: [...a.keys()].filter((k) => !b.has(k)).length, onlyAfter: [...b.keys()].filter((k) => !a.has(k)).length,
+    sameRecommendation, sameAlternatives, differences: differences.length, examples: differences.slice(0, 200) };
+}
+
+/**
+ * V7: catálogo reduzido para a referência exaustiva: `count` processadores e `count` placas de vídeo (produtos distintos,
+ * espalhados do mais barato ao mais caro), as outras peças inteiras. Determinístico.
+ */
+export function reducedCatalog(catalog: AuditCatalog, count: number, now: number): AuditCatalog {
+  const spread = (list: BudgetOffer[] | undefined) => {
+    const price = (o: BudgetOffer) => o.inStock ? effectiveCash(o, now) : o.reference?.price ?? Infinity;
+    const by = new Map<string, BudgetOffer>();
+    for (const o of list ?? []) {
+      const key = o.productKey ?? `${o.store}:${o.storeSku}`;
+      const p = by.get(key);
+      if (!p || price(o) < price(p)) by.set(key, o);
+    }
+    const unique = [...by.values()].filter((o) => Number.isFinite(price(o))).sort((a, b) => price(a) - price(b) || (a.productKey ?? '').localeCompare(b.productKey ?? ''));
+    if (unique.length <= count) return unique.map((o) => o.productKey ?? `${o.store}:${o.storeSku}`);
+    return Array.from({ length: count }, (_, i) => unique[Math.round((i * (unique.length - 1)) / (count - 1))]!).map((o) => o.productKey ?? `${o.store}:${o.storeSku}`);
+  };
+  const keep = (slot: 'cpu' | 'gpu') => {
+    const keys = new Set(spread(catalog[slot]));
+    return (catalog[slot] ?? []).filter((o) => keys.has(o.productKey ?? `${o.store}:${o.storeSku}`));
+  };
+  return { ...catalog, cpu: keep('cpu'), gpu: keep('gpu') };
 }
 
 async function main() {
   const root = fileURLToPath(new URL('../../../../', import.meta.url));
-  const { values } = parseArgs({ options: { db: { type: 'string' }, output: { type: 'string' }, expanded: { type: 'boolean' }, 'reread-sheets': { type: 'boolean' } } });
+  // V8: --instrument (tempo por etapa e contadores do motor por grupo) e --compare=<relatório anterior> (diferenças nas
+  // recomendações; só no modo expandido).
+  const { values } = parseArgs({ options: { db: { type: 'string' }, output: { type: 'string' }, expanded: { type: 'boolean' }, 'reread-sheets': { type: 'boolean' },
+    instrument: { type: 'boolean' }, compare: { type: 'string' } } });
   const dbPath = resolve(root, values.db ?? 'data/upgradezin.db');
   const output = resolve(root, values.output ?? (values.expanded ? '.vitest/budget-expanded.json' : '.vitest/budget-full-pc.json'));
   const sourcePath = await realpath(dbPath);
@@ -479,7 +661,11 @@ async function main() {
     if (!Number.isFinite(now)) throw new Error('O banco não tem anúncios com uma data de coleta válida.');
     const configured = db.prepare('SELECT id FROM store_configs WHERE enabled = 1').all();
     const stores = STORES.filter((id) => configured.some((row) => row.id === id));
-    const report = values.expanded ? runExpanded(db, now, stores) : runMatrix(db, now, stores);
+    const report = values.expanded ? runExpanded(db, now, stores, values.instrument === true) : runMatrix(db, now, stores);
+    if (values.expanded && values.compare && 'sensitivity' in report) {
+      const previous = JSON.parse(await readFile(resolve(root, values.compare), 'utf8')) as Parameters<typeof compareReports>[0];
+      Object.assign(report, { comparison: { against: values.compare, ...compareReports(previous, report) } });
+    }
     await mkdir(dirname(output), { recursive: true });
     const staging = `${output}.${process.pid}.tmp`;
     await writeFile(staging, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });

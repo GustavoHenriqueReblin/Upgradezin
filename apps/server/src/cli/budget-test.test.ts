@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BudgetOption, BudgetPlan, BudgetRequest, Build, Offer } from '@upgradezin/shared';
-import { budgetScenarios, classifyOptions, reportOption, resolveBudgetScenario, simulatedPrice } from './budget-test.ts';
+import { budgetScenarios, classifyOptions, compareReports, percentile, reportOption, resolveBudgetScenario, simulatedPrice, timingSummary } from './budget-test.ts';
 
 describe('matriz de PC completo', () => {
   it('aplica variação no preço histórico preservando a identidade e a data', () => {
@@ -56,8 +56,34 @@ describe('matriz de PC completo', () => {
     const owned: Build = { cpu: { specs: { cpuModel: '5600' } }, gpu: { specs: { gpuModel: 'RX 6600' } }, psu: { specs: { watts: 650 } } };
     const upgrade = reportOption({ ...base, total: 3000, fps: 140, objective: 140, gain: 0.4, parts: { gpu: part({ gpuModel: 'RTX 4070' }, 3000, 'Placa RTX 4070') } },
       { budget: 3500, res: '1080p', mode: 'buyable', owned }).upgrade;
+    // V7: cada peça final com a origem e as unidades (antes, só o nome).
     expect(upgrade).toEqual({ costBrl: 3000, reused: ['cpu', 'psu'], indexBefore: 100, indexAfter: 140,
-      final: { motherboard: null, cpu: '5600', ram: null, gpu: 'Placa RTX 4070', psu: '650 W', ssd: null, cooler: null, case: null } });
+      final: { motherboard: null, cpu: { source: 'kept', title: '5600', quantity: 1 }, ram: null, gpu: { source: 'bought', title: 'Placa RTX 4070', quantity: 1 },
+        psu: { source: 'kept', title: '650 W', quantity: 1 }, ssd: null, cooler: null, case: null } });
+  });
+
+  it('V7: a memória final do upgrade é o total (2 × 8 GB = 16 GB), igual à avaliação; o kit somado mostra o atual e o comprado', () => {
+    const owned: Build = { cpu: { specs: { cpuModel: '5600' } }, ram: { specs: { ramCapacity: 8, ramModules: 1 }, qty: 2 } };
+    const kept: BudgetOption = { notes: [], issues: [], total: 3000, fps: 140, objective: 140, parts: {}, final: { ramGb: 16, ramModules: 2 } };
+    const report = reportOption(kept, { budget: 3500, res: '1080p', owned });
+    expect(report.upgrade?.final.ram).toEqual({ source: 'kept', title: null, bought: null, kept: { unitGb: 8, quantity: 2, modulesPerUnit: 1 }, totalGb: 16, modules: 2 });
+    expect(report.evaluation.ramGb).toBe(16);
+    const kit = { price: 450, offer: { title: 'Kit 2 × 8 GB', specs: { ramCapacity: 16, ramModules: 2 } } as unknown as Offer, offers: [] };
+    const added: BudgetOption = { notes: ['ram-added'], issues: [], total: 450, fps: 140, objective: 140, parts: { ram: kit }, final: { ramGb: 32, ramModules: 4 } };
+    const sum = reportOption(added, { budget: 3500, res: '1080p', owned }).upgrade?.final.ram;
+    // O kit de 16 GB (2 pentes) não é multiplicado de novo pelos pentes: 16 + 16 = 32.
+    expect(sum).toMatchObject({ source: 'added', bought: { unitGb: 16, quantity: 1, modulesPerUnit: 2 }, kept: { unitGb: 8, quantity: 2 }, totalGb: 32, modules: 4 });
+  });
+
+  it('V7: utilidade técnica separada da econômica, verificações com a origem e o retorno técnico por R$ 1.000', () => {
+    const owned: Build = { cpu: { specs: { cpuModel: '7800X3D' } }, gpu: { specs: { gpuModel: 'RTX 5080' } } };
+    const option: BudgetOption = { notes: [], issues: [], total: 1000, fps: 200, objective: 200, parts: {}, utility: 2.0, technicalUtility: 5.4,
+      utilityParts: { performance: 5.3, capacity: 0.1, quality: 0, preference: 0, cost: -3.4 }, compatibility: 'unverified',
+      checks: [{ part: 'psu', check: 'psu-watts', result: 'estimated', basis: 'reference' }, { part: 'ram', check: 'ram-capacity', result: 'confirmed', basis: 'declared' }] };
+    const e = reportOption(option, { budget: 3000, res: '1440p', owned }, [], undefined, { objective: 200, utility: 2.05, technicalUtility: 5.3 }).evaluation;
+    expect(e).toMatchObject({ technicalUtility: 5.4, compatibility: 'unverified', basisCount: { declared: 1, reference: 1, estimate: 0, missing: 0 } });
+    // A utilidade econômica cai (o custo entra, o índice não sobe), a técnica sobe: são grandezas separadas.
+    expect(e.upgrade).toMatchObject({ utilityGain: -0.05, technicalGain: 0.1, technicalReturnPerKBrl: 0.1 });
   });
 
   it('exporta as métricas comuns: utilidade, índice por R$ 1.000, memória (capacidade × unidades) e o marginal contra a recomendada', () => {
@@ -69,6 +95,25 @@ describe('matriz de PC completo', () => {
     expect(reportOption(alt, { budget: 8000, res: '1080p' }, [], first).evaluation).toMatchObject({
       utility: null, objectivePerKBrl: 15.71, ramGb: 32, ssdGb: null, marginal: { objectivePct: 10, costPct: 40, objectivePerExtraKBrl: 5 },
     });
+  });
+
+  it('V8: resumo de tempos (mediana, P95, P99, máximo) pelo vizinho mais próximo', () => {
+    const values = Array.from({ length: 100 }, (_, i) => i + 1);
+    expect(timingSummary(values)).toEqual({ count: 100, median: 50, p95: 95, p99: 99, max: 100 });
+    expect(percentile([], 0.5)).toBe(0);
+    expect(percentile([7], 0.99)).toBe(7);
+  });
+
+  it('V8: comparação entre relatórios: iguais dão zero diferenças; peça ou motivo trocado aparece com os deltas', () => {
+    const option = (key: string, total: number, reason = 'recommended') => ({ totalBrl: total, performance: { objectiveIndex: 100 }, parts: { gpu: { productKey: key, quantity: 1 } },
+      evaluation: { utility: 2, reason } });
+    const result = (id: string, rec: ReturnType<typeof option>, alts: ReturnType<typeof option>[] = []) => ({ id, status: 'ok', recommendation: rec, alternatives: alts });
+    const v7 = { scenarios: [result('a', option('g1', 5000)), result('b', option('g1', 5000), [option('g2', 4000, 'economy')])], sensitivity: [{ id: 's', result: result('s', option('g3', 9000)) }] };
+    expect(compareReports(v7, v7)).toMatchObject({ matched: 3, sameRecommendation: 3, sameAlternatives: 3, differences: 0 });
+    const v8 = { scenarios: [result('a', option('g9', 4800)), result('b', option('g1', 5000), [option('g2', 4000, 'value')])], sensitivity: v7.sensitivity };
+    const diff = compareReports(v7, v8);
+    expect(diff).toMatchObject({ matched: 3, sameRecommendation: 2, sameAlternatives: 2, differences: 2 });
+    expect(diff.examples[0]).toMatchObject({ id: 'scenario:a', totalDelta: -200, objectiveDelta: 0, sameAlternatives: true });
   });
 
   it('upgrade (V6): o índice por real usa só o ganho; antes, depois, utilidade e a memória e o SSD finais com o que fica', () => {
@@ -85,8 +130,10 @@ describe('matriz de PC completo', () => {
     const current = { objective: 200, utility: 2.05 };
     const e = reportOption(onlySsd, { budget: 3000, res: '1440p', owned }, [], undefined, current).evaluation;
     expect(e).toMatchObject({ objectivePerKBrl: 0, ramGb: 16, ssdGb: 1480, storageKind: 'nvme', adequacy: { ram: 'insufficient', storage: 'confirmed' } });
+    // V7: os campos técnicos entram no objeto (null aqui: a opção e o PC atual deste teste não trazem a utilidade técnica).
     expect(e.upgrade).toEqual({ objectiveBefore: 200, objectiveAfter: 200, gainAbsolute: 0, gainPct: 0, gainPerKBrl: 0, utilityBefore: 2.05,
-      utilityAfter: 2.1, utilityGain: 0.05, purchaseBrl: 400, boughtRamGb: null, boughtSsdGb: 1000 });
+      utilityAfter: 2.1, utilityGain: 0.05, technicalBefore: null, technicalAfter: null, technicalGain: null, technicalReturnPerKBrl: null,
+      purchaseBrl: 400, boughtRamGb: null, boughtSsdGb: 1000 });
     // Sem o campo final (opção antiga), a memória reaproveitada conta pela ficha (não null).
     const withoutFinal: BudgetOption = { notes: [], issues: [], total: 3000, fps: 260, objective: 260, parts: {} };
     expect(reportOption(withoutFinal, { budget: 3000, res: '1440p', owned }, [], undefined, current).evaluation).toMatchObject({ ramGb: 16, ssdGb: 480, objectivePerKBrl: 20 });
