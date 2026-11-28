@@ -75,12 +75,33 @@ describe('o site só lê as notificações do servidor', () => {
     const { AlertError, alertsState, loadAlerts, markNotificationsRead, saveAlert } = await import('./alerts.ts');
     await expect(saveAlert('gpu:1', 'target', 1800)).rejects.toEqual(new AlertError('limit'));
     expect(fetch).toHaveBeenCalledWith('/api/account/alerts', expect.objectContaining({
-      method: 'PUT', body: JSON.stringify({ key: 'gpu:1', kind: 'target', target: 1800 }), headers: expect.objectContaining({ 'x-account': '1', 'x-account-id': 'u1' }),
+      method: 'PUT', body: JSON.stringify({ key: 'gpu:1', kind: 'target', target: 1800 }),
+      headers: { 'x-account': '1', 'x-account-id': 'u1', 'content-type': 'application/json' },
     }));
     await loadAlerts();
     await markNotificationsRead();
     expect(alertsState().notifications[0]!.read).toBe(true);
-    expect(fetch).toHaveBeenLastCalledWith('/api/account/notifications/read', expect.objectContaining({ method: 'POST' }));
+    expect(fetch).toHaveBeenLastCalledWith('/api/account/notifications/read', expect.objectContaining({
+      method: 'POST', headers: { 'x-account': '1', 'x-account-id': 'u1' },
+    }));
+  });
+
+  it('remove sem corpo JSON e mantém o acompanhamento se o servidor recusar', async () => {
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'DELETE' ? json(undefined, 500) : json({ alerts: [alert], notifications: [] }));
+    vi.stubGlobal('fetch', fetch);
+    const { alertsState, loadAlerts, removeAlert } = await import('./alerts.ts');
+    await loadAlerts();
+    await expect(removeAlert(alert.key)).rejects.toMatchObject({ kind: 'failed' });
+    expect(alertsState().alerts).toEqual([alert]);
+    expect(fetch).toHaveBeenLastCalledWith('/api/account/alerts/gpu%3A1', expect.objectContaining({
+      method: 'DELETE', headers: { 'x-account': '1', 'x-account-id': 'u1' },
+    }));
+    expect(fetch.mock.lastCall?.[1]?.body).toBeUndefined();
+
+    fetch.mockResolvedValueOnce(json(undefined, 204)).mockRejectedValueOnce(new Error('Sem conexão'));
+    await removeAlert(alert.key);
+    expect(alertsState().alerts).toEqual([]);
   });
 });
 

@@ -1,20 +1,24 @@
 import { trackActivity } from '../activity.ts';
 import { useState, type ReactNode } from 'react';
 import { Check, Link2, Minus, Plus, RefreshCw, Trash2, Zap } from 'lucide-react';
-import { BUILD_SLOTS, CATEGORY_DEFS, checkBuild, effectiveCash, MAX_BUILD_DRIVES, type BuildIssue, type BuildSlot } from '@upgradezin/shared';
+import { BUILD_SLOTS, CATEGORY_DEFS, checkBuild, effectiveCash, MAX_BUILD_DRIVES, productPath, type BuildIssue, type BuildSlot, type PcProfile } from '@upgradezin/shared';
 import { bestOffer, buildDrives, buildTotals, MAX_QTY, QTY_SLOTS, qtyOf, toBuild, type SavedBuild } from '../build.ts';
 import { ago, brl } from '../format.ts';
 import { shareBuild, shareUrl } from '../share.ts';
 import { storeName } from '../stores.ts';
-import { productHref } from '../product.ts';
+import { productKeyOf } from '../product.ts';
 import { StoreDot } from './StoreDot.tsx';
 import { CATEGORY_ICONS } from './CategoryPicker.tsx';
 import { CompatBadge, IssueList } from './Compat.tsx';
+import { CompareButton } from './CompareControls.tsx';
+import { ImportPc, PcInputActions } from './ImportPc.tsx';
 
 interface Props {
   build: SavedBuild;
   /** Sem `edit`: só leitura (montagem aberta por link). */
   edit?: {
+    report: PcProfile | null;
+    onImport: (pc: PcProfile) => void;
     onOpen: (slot: BuildSlot, driveIndex?: number) => void;
     onRemove: (slot: BuildSlot, driveIndex?: number) => void;
     onQty: (slot: BuildSlot, qty: number) => void;
@@ -42,6 +46,7 @@ const LEVEL_ORDER: Record<BuildIssue['level'], number> = { error: 0, warn: 1, un
 
 /** Montagem peça por peça, com compatibilidade revalidada a cada mudança e o total sempre à mostra. */
 export function BuildView({ build, edit, header }: Props) {
+  const [importing, setImporting] = useState(false);
   const check = checkBuild(toBuild(build));
   const drives = buildDrives(build);
   const totals = buildTotals(build);
@@ -59,6 +64,7 @@ export function BuildView({ build, edit, header }: Props) {
           </div>
           {edit && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <PcInputActions onImport={() => setImporting(true)} />
               {hasItems && (
                 <button onClick={edit.onClear} className="text-sm text-zinc-500 hover:text-red-600 hover:underline">
                   Limpar montagem
@@ -68,6 +74,17 @@ export function BuildView({ build, edit, header }: Props) {
             </div>
           )}
         </div>
+      )}
+      {edit && importing && (
+        <ImportPc
+          initial={edit.report}
+          warnAboutReplacement={hasItems}
+          onClose={() => setImporting(false)}
+          onApply={(pc) => {
+            edit.onImport(pc);
+            setImporting(false);
+          }}
+        />
       )}
 
       <ol className="divide-y divide-zinc-200 rounded-2xl border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
@@ -79,7 +96,7 @@ export function BuildView({ build, edit, header }: Props) {
           const name = slot === 'ssd' ? `Disco ${driveIndex + 1}` : CATEGORY_DEFS[slot].name;
           const issues = driveIndex === 0 ? check.issues.filter((i) => i.parts.includes(slot)).sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]) : [];
           const offer = item ? bestOffer(item) : undefined;
-          const href = item && offer ? productHref({ best: offer, offers: item.offers }) : undefined;
+          const productKey = item && offer ? productKeyOf({ best: offer, offers: item.offers }) : undefined;
           const qty = item ? qtyOf(item) : 1;
           return (
             <li key={`${slot}:${driveIndex}`} className="px-4 py-3.5 sm:px-6">
@@ -129,7 +146,7 @@ export function BuildView({ build, edit, header }: Props) {
                           </div>
                         )}
                         <div className="line-clamp-2 text-sm font-medium leading-snug" title={item.title}>
-                          {href ? <a href={href} className="hover:text-accent-700 hover:underline dark:hover:text-accent-400">{item.title}</a> : item.title}
+                          {productKey ? <a href={productPath(productKey)} className="hover:text-accent-700 hover:underline dark:hover:text-accent-400">{item.title}</a> : item.title}
                         </div>
                       </div>
                       {!edit && qty > 1 && <div className="text-sm text-zinc-500">Quantidade: {qty}</div>}
@@ -183,6 +200,7 @@ export function BuildView({ build, edit, header }: Props) {
                     )}
                     {edit && (
                     <div className="flex gap-1">
+                      {productKey && (slot === 'cpu' || slot === 'gpu') && <CompareButton category={slot} productKey={productKey} iconOnly />}
                       <button
                         onClick={() => edit.onOpen(slot, driveIndex)}
                         className="flex items-center gap-1 rounded-lg border border-zinc-300 px-2.5 py-1 text-sm hover:border-accent-500 dark:border-zinc-700"

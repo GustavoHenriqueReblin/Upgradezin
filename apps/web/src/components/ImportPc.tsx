@@ -12,8 +12,8 @@ interface Props {
   onClose: () => void;
   /** Colocar as peças lidas na montagem. */
   onApply: (pc: PcProfile, fromFile: boolean) => void;
-  /** Peças que já estão na montagem e serão trocadas. */
-  replacing?: string[];
+  /** A montagem já tem peças que a importação pode substituir. */
+  warnAboutReplacement?: boolean;
   /** Texto do botão final (padrão: "Usar na montagem"). */
   applyLabel?: string;
   /** PC já importado: abre direto na prévia (ex. para informar a fonte). */
@@ -46,7 +46,7 @@ const ERRORS: Record<Exclude<ReadResult, { ok: true }>['reason'], string> = {
 };
 
 /** Importar o PC atual pelo relatório do CPU-Z: passo a passo, arquivo e o que foi lido. */
-export function ImportPc({ onClose, onApply, replacing = [], applyLabel = 'Usar na montagem', initial = null }: Props) {
+export function ImportPc({ onClose, onApply, warnAboutReplacement = false, applyLabel = 'Usar na montagem', initial = null }: Props) {
   useActivityView({ screen: 'importPc' });
   const [pc, setPc] = useState<PcProfile | null>(initial);
   // A fonte não está no relatório: vem do que a pessoa já informou antes (importar de novo não apaga).
@@ -140,8 +140,8 @@ export function ImportPc({ onClose, onApply, replacing = [], applyLabel = 'Usar 
             <PcSpecs pc={pc} />
 
             <PsuFields value={psu} onChange={setPsu} />
-            {replacing.length > 0 && (
-              <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">Substitui {listText(replacing)} que estão na montagem.</p>
+            {warnAboutReplacement && (
+              <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">As peças importadas podem substituir peças que já estão na montagem.</p>
             )}
 
             <div className="mt-5 flex flex-wrap items-center justify-end gap-3">
@@ -324,6 +324,3 @@ function Step({ n, children }: { n: number; children: ReactNode }) {
     </li>
   );
 }
-
-
-const listText = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} e ${xs.at(-1)}`);

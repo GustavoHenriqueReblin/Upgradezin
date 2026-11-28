@@ -4,7 +4,7 @@ import { buildDrives, itemFromPc, qtyOf, withDrives, type BuildItem, type SavedB
 
 /**
  * "Meu PC": o relatório do CPU-Z lido no navegador (o arquivo nunca vai para o servidor).
- * O perfil fica guardado aqui para as sugestões de upgrade; as peças vão para a montagem como "Atual".
+ * O perfil fica guardado para sugestões de upgrade. Na montagem, a pessoa pode incluir as peças como "Atual".
  */
 
 /** Relatórios reais têm de 100 KB a 1 MB; acima disso não é um relatório do CPU-Z. */
@@ -89,7 +89,7 @@ function filterBuild(build: SavedBuild, keep: (item: BuildItem) => boolean): Sav
  */
 export const withoutOwned = (build: SavedBuild): SavedBuild => filterBuild(build, (item) => !item.current);
 
-/** Peças que versões antigas copiavam do CPU-Z para a montagem (chave "pc:..."): saem ao abrir o app. */
+/** Ao levar um orçamento para a montagem, reaproveita só as peças que a pessoa marcou à mão. */
 export const withoutPcItems = (build: SavedBuild): SavedBuild => filterBuild(build, (item) => !item.key.startsWith('pc:'));
 
 function importDrives(build: SavedBuild, pc: PcProfile): SavedBuild {

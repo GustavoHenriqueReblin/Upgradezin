@@ -230,7 +230,7 @@ app.get('/api/brands', async (req, reply) => {
 
 /**
  * As melhores ofertas de agora para uma dica de upgrade do "Identificar Gargalo" (picks.ts): só do banco, sem consultar
- * loja, pelo motor do Montar pelo orçamento (as mesmas ofertas, compráveis agora, das lojas ligadas). Processador e
+ * loja, pelo motor do Montar pelo orçamento, com a janela de preços da busca e só das lojas ligadas. Processador e
  * placa de vídeo levam o PC da pessoa (peças atuais e tela), como o upgrade do orçamento.
  */
 const ids = z.array(z.string().max(40)).max(80).optional();
@@ -273,7 +273,9 @@ app.post('/api/upgrade/picks', { bodyLimit: 16 * 1024 }, async (req, reply) => {
   const parsed = PicksBody.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send({ error: z.prettifyError(parsed.error) });
   const now = Date.now();
-  const offers = Object.fromEntries(pickSlots(parsed.data as PickRequest).map((slot) => [slot, ENABLED_CATEGORIES.includes(slot) ? budgetOffers(getDb(), slot, 'buyable', ACTIVE_STORES, now) : []]));
+  const offers = Object.fromEntries(pickSlots(parsed.data as PickRequest).map((slot) => [
+    slot, ENABLED_CATEGORIES.includes(slot) ? budgetOffers(getDb(), slot, 'buyable', ACTIVE_STORES, now, config.SEARCH_DB_MAX_AGE_H) : [],
+  ]));
   return pickUpgrades(parsed.data as PickRequest, offers, now);
 });
 

@@ -94,6 +94,12 @@ const ERROR_TEXT: Record<AlertErrorKind, string> = {
   failed: 'Não deu para salvar agora. Tente de novo em instantes.',
 };
 
+function removalError(err: unknown): string {
+  return err instanceof AlertError && err.kind === 'session'
+    ? 'A sessão mudou. Entre novamente para parar de acompanhar.'
+    : 'Não deu para parar de acompanhar agora. Tente de novo em instantes.';
+}
+
 /** Sugestão de alvo: 5% abaixo do preço de agora, arredondado para baixo em R$ 10. */
 export const suggestedTarget = (price: number) => Math.max(10, Math.floor((price * 0.95) / 10) * 10);
 
@@ -111,14 +117,14 @@ export function AlertDialog({ product, alert, onClose }: { product: Product; ale
     { id: 'drop', label: 'Em qualquer queda', help: inStock ? `Avisa quando ficar abaixo de ${brl(product.price!)}, o preço de agora.` : 'Precisa estar em estoque para ter um preço de partida.', disabled: !inStock },
     { id: 'stock', label: 'Quando voltar ao estoque', help: inStock ? 'O produto já está em estoque.' : 'Avisa quando alguma loja voltar a ter.', disabled: inStock },
   ];
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<void>, removing = false) => {
     setBusy(true);
     setError(undefined);
     try {
       await action();
       dialog.ref.current?.close();
     } catch (err) {
-      setError(ERROR_TEXT[err instanceof AlertError ? err.kind : 'failed']);
+      setError(removing ? removalError(err) : ERROR_TEXT[err instanceof AlertError ? err.kind : 'failed']);
     } finally {
       setBusy(false);
     }
@@ -170,7 +176,7 @@ export function AlertDialog({ product, alert, onClose }: { product: Product; ale
       </p>
       <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-zinc-200 pt-4 dark:border-zinc-800">
         {alert && (
-          <button type="button" disabled={busy} onClick={() => void run(() => removeAlert(product.productKey))}
+          <button type="button" disabled={busy} onClick={() => void run(() => removeAlert(product.productKey), true)}
             className="mr-auto text-sm text-zinc-500 hover:text-red-600 hover:underline">Parar de acompanhar</button>
         )}
         <button type="button" onClick={save} disabled={busy} className={`${button} accent-control disabled:opacity-50`}>
@@ -228,6 +234,19 @@ export function AlertList({ state, onClose }: { state: AlertsState; onClose: () 
   const id = useId();
   const dialog = useOpenDialog(onClose);
   const [fresh] = useState(() => new Set(state.notifications.filter((n) => !n.read).map((n) => n.id)));
+  const [removing, setRemoving] = useState(false);
+  const [error, setError] = useState<string>();
+  const remove = async (key: string) => {
+    setRemoving(true);
+    setError(undefined);
+    try {
+      await removeAlert(key);
+    } catch (err) {
+      setError(removalError(err));
+    } finally {
+      setRemoving(false);
+    }
+  };
   const close = () => {
     void markNotificationsRead();
     onClose();
@@ -257,6 +276,7 @@ export function AlertList({ state, onClose }: { state: AlertsState; onClose: () 
       )}
 
       <h3 className="mt-5 mb-2 text-sm font-semibold">Acompanhando{alerts.length ? ` (${alerts.length} de ${ALERT_LIMIT})` : ''}</h3>
+      {error && <p role="status" className="mb-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
       {alerts.length ? (
         <ul className={LIST}>
           {alerts.map((a) => (
@@ -266,8 +286,8 @@ export function AlertList({ state, onClose }: { state: AlertsState; onClose: () 
                 <p className="text-zinc-600 dark:text-zinc-400">{alertText(a)}</p>
                 <p className="text-xs text-zinc-500">{a.price !== undefined ? `Agora: ${brl(a.price)} à vista` : 'Sem estoque agora'}</p>
               </div>
-              <button type="button" onClick={() => void removeAlert(a.key).catch(() => {})} aria-label={`Parar de acompanhar ${a.title}`} title="Parar de acompanhar"
-                data-button-layout="compact" className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 hover:text-red-600 dark:hover:bg-zinc-800">
+              <button type="button" disabled={removing} onClick={() => void remove(a.key)} aria-label={`Parar de acompanhar ${a.title}`} title="Parar de acompanhar"
+                data-button-layout="compact" className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 hover:text-red-600 disabled:opacity-50 dark:hover:bg-zinc-800">
                 <X aria-hidden="true" className="h-4 w-4" />
               </button>
             </li>

@@ -21,7 +21,7 @@ import { BuildView } from './components/BuildView.tsx';
 import { loadSharedBuild, sharedIdFromUrl, type SharedBuild } from './share.ts';
 import { trackActivity, useActivityView } from './activity.ts';
 import { loadUi, saveUi, screenFromUrl, screenUrl, type Screen } from './uiState.ts';
-import { clearPc, currentPc, fillPc, forgetPcBuild, loadPc, savePc, withoutOwned, withoutPcItems } from './pc.ts';
+import { applyPc, clearPc, currentPc, fillPc, forgetPcBuild, loadPc, savePc, withoutOwned } from './pc.ts';
 import { PcAnalysis } from './components/PcAnalysis.tsx';
 import { CompareLink } from './components/CompareControls.tsx';
 import { AccountControl } from './components/AccountControl.tsx';
@@ -99,8 +99,7 @@ export function App() {
   const [hasResults, setHasResults] = useState(false);
 
   /** Montagem do PC: fica no navegador. buildSlot = escolhendo essa peça no resultado. */
-  // Peças copiadas do CPU-Z por versões antigas saem: a montagem é só o que a pessoa escolheu.
-  const [build, setBuild] = useState<SavedBuild>(() => withoutPcItems(loadBuild()));
+  const [build, setBuild] = useState<SavedBuild>(loadBuild);
   /** PC importado do CPU-Z (Identificar gargalo). */
   const [report, setReport] = useState(loadPc);
   const pc = useMemo(() => currentPc(report, build), [report, build]);
@@ -653,6 +652,12 @@ export function App() {
           <BuildView
             build={build}
             edit={{
+              report,
+              onImport: (next) => {
+                trackActivity({ screen: 'pc', action: 'pcImport' });
+                setReport(savePc(next));
+                setBuild((current) => applyPc(current, next));
+              },
               onOpen: openSlot,
               onRemove: (s, index = 0) => {
                 trackActivity({ screen: 'build', action: 'buildRemove', category: s });

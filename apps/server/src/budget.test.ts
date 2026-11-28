@@ -1,4 +1,4 @@
-import type { Offer, Specs } from '@upgradezin/shared';
+import { pickUpgrades, type Offer, type PickRequest, type Specs } from '@upgradezin/shared';
 import { describe, expect, it } from 'vitest';
 import { budgetOffers, budgetPlan } from './budget.ts';
 import { openDb } from './db/db.ts';
@@ -53,6 +53,35 @@ describe('POST /api/budget/plan', () => {
     const r = budgetPlan({ budget: 5000, res: '1080p' }, (s) => catalog[s] ?? []);
     expect(r.ok && r.plan.status).toBe('ok');
     expect(r.ok && Object.keys(r.plan.parts).sort()).toEqual(['case', 'cpu', 'gpu', 'motherboard', 'psu', 'ram', 'ssd']);
+  });
+
+  it('recomenda placas de vídeo vistas na janela da busca para um 5800X3D com RX 6600', () => {
+    const db = openDb(':memory:');
+    try {
+      const candidate = { ...offer({ gpuMaker: 'nvidia', gpuModel: 'RTX 5060', vram: 8 }, 1900), marketplace: false, openbox: false };
+      const seen = '2026-11-26T02:00:00.000Z';
+      const now = Date.parse('2026-11-28T20:00:00.000Z');
+      saveCollection(db, { store: 's1', category: 'gpu', offers: [candidate], at: seen });
+      saveCollection(db, { store: 's1', category: 'gpu', offers: [offer({ gpuModel: 'RTX 5070', vram: 12 }, 2000)], at: '2026-11-25T02:00:00.000Z' });
+      const req: PickRequest = {
+        slot: 'gpu', filters: {}, res: '1080p', hz: 144, current: { cpu: 136, gpu: 95 },
+        owned: {
+          cpu: { specs: { cpuBrand: 'amd', cpuLine: 'Ryzen 7', cpuModel: '5800X3D', socket: 'AM4', tdp: 105 } },
+          motherboard: { specs: { chipset: 'B450', socket: 'AM4', memory: 'ddr4' } },
+          ram: { specs: { memory: 'ddr4', ramCapacity: 32, ramModules: 2 } },
+          gpu: { specs: { gpuMaker: 'amd', gpuModel: 'RX 6600', vram: 8 } },
+          psu: { specs: { watts: 600, efficiency: 'bronze', activePfc: true } },
+        },
+      };
+      expect(budgetOffers(db, 'gpu', 'buyable', ['s1'], now)).toEqual([]);
+      const gpu = budgetOffers(db, 'gpu', 'buyable', ['s1'], now, 72);
+      expect(gpu.map(({ storeSku }) => storeSku)).toEqual([candidate.storeSku]);
+      expect(pickUpgrades(req, { gpu }, now)).toEqual([
+        expect.objectContaining({ offer: expect.objectContaining({ storeSku: candidate.storeSku, collectedAt: seen }), resolves: true }),
+      ]);
+    } finally {
+      db.close();
+    }
   });
 
   it('aceita as peças atuais do PC (upgrade) e o desempenho delas', () => {

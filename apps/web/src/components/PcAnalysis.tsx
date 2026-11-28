@@ -81,6 +81,11 @@ export function PcAnalysis({ pc, psu, psuTitle: buildPsuTitle, onImport, onPsu, 
   }
 
   const { balance, tips } = analysis;
+  const recommendations = tips.flatMap(({ id, action }) => action ? [{ id, action }] : []);
+  const pickPc = owned && {
+    owned, res: balance.res, hz: balance.hz,
+    current: { ...(balance.cpu && { cpu: balance.cpu }), ...(balance.gpu && { gpu: balance.gpu }) },
+  };
   const PsuIcon = CATEGORY_ICONS.psu;
   // A informada aqui vale mais; sem ela, a "Já tenho" da montagem.
   const psuTitle = pc.psu?.title ?? buildPsuTitle;
@@ -165,7 +170,29 @@ export function PcAnalysis({ pc, psu, psuTitle: buildPsuTitle, onImport, onPsu, 
         </button>
       )}
 
-      {/* Sugestões */}
+      {recommendations.length > 0 && (
+        <details open className="group rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+          <summary className="flex list-none items-center justify-between gap-3 rounded-2xl p-4 font-semibold sm:px-6 [&::-webkit-details-marker]:hidden">
+            Resolvem o gargalo, da mais barata
+            <ChevronDown className="h-5 w-5 shrink-0 text-zinc-500 transition group-open:rotate-180 dark:text-zinc-400" aria-hidden="true" />
+          </summary>
+          <div className="divide-y divide-zinc-200 border-t border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+            {recommendations.map(({ id, action }) => (
+              <section key={id} className="p-4 sm:px-6">
+                <h4 className="text-sm font-semibold">{CATEGORY_DEFS[action.slot].name}</h4>
+                <UpgradePicks action={action} pc={pickPc} />
+                <button
+                  onClick={() => onUpgrade(action)}
+                  className="mt-3 inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-3 text-sm font-semibold transition hover:border-zinc-500 focus-visible:outline-2 focus-visible:outline-accent-500 dark:border-zinc-700 dark:bg-zinc-950"
+                >
+                  {action.label} <ArrowRight className="h-4 w-4" />
+                </button>
+              </section>
+            ))}
+          </div>
+        </details>
+      )}
+
       <details open={tipsOpen} onToggle={(event) => setTipsOpen(event.currentTarget.open)}
         className="group rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
         <summary className="flex list-none items-center justify-between gap-3 rounded-2xl p-4 font-semibold sm:px-6 [&::-webkit-details-marker]:hidden">
@@ -180,18 +207,6 @@ export function PcAnalysis({ pc, psu, psuTitle: buildPsuTitle, onImport, onPsu, 
                 <h4 className="font-medium">{t.title}</h4>
               </div>
               <p className="mt-1.5 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">{t.text}</p>
-              {t.action && <UpgradePicks action={t.action} pc={owned && {
-                owned, res: analysis.balance.res, ...(analysis.balance.hz && { hz: analysis.balance.hz }),
-                current: { ...(analysis.balance.cpu && { cpu: analysis.balance.cpu }), ...(analysis.balance.gpu && { gpu: analysis.balance.gpu }) },
-              }} />}
-              {t.action && (
-                <button
-                  onClick={() => onUpgrade(t.action!)}
-                  className="mt-3 inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-3 text-sm font-semibold transition hover:border-zinc-500 focus-visible:outline-2 focus-visible:outline-accent-500 dark:border-zinc-700 dark:bg-zinc-950"
-                >
-                  {t.action.label} <ArrowRight className="h-4 w-4" />
-                </button>
-              )}
             </li>
           ))}
         </ol> : <p className="border-t border-zinc-200 p-4 text-sm text-zinc-600 dark:border-zinc-800 dark:text-zinc-400 sm:px-6">

@@ -101,11 +101,8 @@ it('importar o CPU-Z tira da montagem as peças marcadas como Já tenho e manté
   expect([next.ssd?.key, ...(next.extraDrives ?? []).map((d) => d.key)]).toEqual(['ssd:b']);
 });
 
-it('ao abrir, tira as peças que versões antigas copiavam do CPU-Z para a montagem', () => {
-  const imported = { ...applyPc({}, pc), case: { key: 'case:novo', title: 'Gabinete novo', specs: {}, offers: [] } };
+it('filtra as peças do CPU-Z ao levar um orçamento para a montagem', () => {
+  const imported = { ...applyPc({}, pc), case: { key: 'case:atual', title: 'Gabinete atual', specs: {}, offers: [], current: true as const } };
   const clean = withoutPcItems(imported);
-  expect(clean.case?.key).toBe('case:novo');
-  expect(clean.gpu).toBeUndefined();
-  expect(clean.cpu).toBeUndefined();
-  expect(clean.ssd).toBeUndefined();
+  expect(clean).toEqual({ case: imported.case });
 });

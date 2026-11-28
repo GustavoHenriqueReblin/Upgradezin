@@ -2,7 +2,7 @@ import { trackActivity } from '../activity.ts';
 import { useEffect, useState } from 'react';
 import { ArrowRight, ChartColumn } from 'lucide-react';
 import { productPath, type Build, type BuildSlot, type BudgetRequest, type Resolution, type UpgradeAction, type UpgradePick } from '@upgradezin/shared';
-import { brl } from '../format.ts';
+import { ago, brl } from '../format.ts';
 import { storeName } from '../stores.ts';
 import { StoreDot } from './StoreDot.tsx';
 import { CompareButton } from './CompareControls.tsx';
@@ -33,7 +33,7 @@ export function picksBody(action: UpgradeAction, pc?: PickPc) {
  * Cada uma abre a página do produto, com os preços de todas as lojas.
  */
 export function UpgradePicks({ action, pc }: { action: UpgradeAction; pc?: PickPc }) {
-  const [picks, setPicks] = useState<UpgradePick[] | null>(null);
+  const [picks, setPicks] = useState<UpgradePick[] | 'error' | null>(null);
   const body = picksBody(action, pc);
   const key = JSON.stringify(body);
 
@@ -45,9 +45,12 @@ export function UpgradePicks({ action, pc }: { action: UpgradeAction; pc?: PickP
       headers: { 'Content-Type': 'application/json' },
       body: key,
     })
-      .then((r) => (r.ok ? (r.json() as Promise<UpgradePick[]>) : []))
+      .then((r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        return r.json() as Promise<UpgradePick[]>;
+      })
       .then((p) => alive && setPicks(p))
-      .catch(() => alive && setPicks([]));
+      .catch(() => alive && setPicks('error'));
     return () => {
       alive = false;
     };
@@ -55,23 +58,24 @@ export function UpgradePicks({ action, pc }: { action: UpgradeAction; pc?: PickP
   }, [key]);
 
   if (!picks) return <p className="mt-3 text-xs text-zinc-500">Procurando as melhores ofertas de agora…</p>;
-  if (!picks.length) return null;
+  if (picks === 'error') return <p role="status" className="mt-3 text-xs text-zinc-500">Não foi possível carregar as recomendações agora.</p>;
+  if (!picks.length) return <p className="mt-3 text-xs text-zinc-500">Nenhuma oferta recente para este upgrade.</p>;
   const ranked = picks.some((p) => p.gain !== undefined);
   const resolving = picks.some((p) => p.resolves);
   const alternativeKeys = [...new Set(picks.flatMap(({ offer }) => offer.productKey ? [offer.productKey] : []))];
 
   return (
     <div className="mt-3">
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs font-semibold text-zinc-400">
-          {resolving ? 'Resolvem o gargalo, da mais barata' : ranked ? 'Mais desempenho por real, agora' : 'Mais baratas que servem, agora'}
-        </p>
+      {(!resolving || alternativeKeys.length > 1) && <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+        {!resolving && <p className="text-xs font-semibold text-zinc-400">
+          {ranked ? 'Mais desempenho por real, agora' : 'Mais baratas que servem, agora'}
+        </p>}
         {alternativeKeys.length > 1 && (
-          <a href={compareUrl(alternativeKeys)} className="button-link inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 text-sm font-medium hover:border-accent-500 dark:border-zinc-700">
+          <a href={compareUrl(alternativeKeys)} className="button-link ml-auto inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 text-sm font-medium hover:border-accent-500 dark:border-zinc-700">
             <ChartColumn aria-hidden="true" className="h-4 w-4" /> Comparar alternativas
           </a>
         )}
-      </div>
+      </div>}
       <ol className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
         {picks.map((p, i) => {
           const model = action.slot === 'gpu' ? p.offer.specs.gpuModel : action.slot === 'cpu' ? [p.offer.specs.cpuLine, p.offer.specs.cpuModel].filter(Boolean).join(' ') : undefined;
@@ -111,6 +115,9 @@ export function UpgradePicks({ action, pc }: { action: UpgradeAction; pc?: PickP
                   {p.extras?.length ? (
                     <span className="block text-xs text-zinc-500">com {p.extras.map((x) => EXTRA[x.slot] ?? x.slot).join(', ')}</span>
                   ) : null}
+                  <span className="block text-xs text-zinc-500">
+                    Preço visto {ago([p.offer.collectedAt, ...(p.extras ?? []).map(({ offer }) => offer.collectedAt)].sort()[0]!)}
+                  </span>
                 </span>
                 <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
               </a>

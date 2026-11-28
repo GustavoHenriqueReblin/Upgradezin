@@ -3,6 +3,7 @@ import { createElement, useEffect } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { App } from './App.tsx';
+import { applyPc } from './pc.ts';
 import { BudgetView } from './components/BudgetView.tsx';
 import { BuildView } from './components/BuildView.tsx';
 import { PcAnalysis } from './components/PcAnalysis.tsx';
@@ -25,17 +26,39 @@ it('padroniza as ações de informar o PC no orçamento e no diagnóstico', () =
 
 it('mantém as ações principais da montagem manual e da identificação de gargalo', () => {
   const noop = () => {};
-  const edit = { onOpen: noop, onRemove: noop, onQty: noop, onClear: noop, onOwned: noop };
+  const edit = { report: null, onImport: noop, onOpen: noop, onRemove: noop, onQty: noop, onClear: noop, onOwned: noop };
   const build = renderToStaticMarkup(createElement(BuildView, { build: {}, edit }));
   expect(build).toContain('>Montar peça por peça</h2>');
   expect(build).toContain('aria-label="Escolher Processador"');
   expect(build).toMatch(/<button[^>]+aria-label="Escolher Processador"[^>]+class="[^"]*accent-control/);
-  // A montagem é manual: o CPU-Z não monta nada.
-  expect(build).not.toContain('Importar meu PC');
+  expect(build).toContain('Importar meu PC');
+  expect(renderToStaticMarkup(createElement(BuildView, { build: {} }))).not.toContain('Importar meu PC');
   const analysis = renderToStaticMarkup(createElement(PcAnalysis, { pc: null, onImport: noop, onUpgrade: noop, onToBuild: noop, onForget: noop }));
   expect(analysis).toContain('>Identificar gargalo</h2>');
   expect(analysis).toContain('Relatório automático');
   expect(analysis).toContain('Importar meu PC');
+});
+
+it('reabre a montagem com as peças importadas do Meu PC', () => {
+  const report = parseCpuzReport(amd)!;
+  const savedBuild = JSON.stringify(applyPc({}, report));
+  vi.stubGlobal('__APP_VERSION__', '0.0.0');
+  vi.stubGlobal('location', { pathname: '/montagem', search: '' });
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => {
+      if (key === 'upgradezin.build.v1') return savedBuild;
+      if (key === 'upgradezin.pc.v1') return JSON.stringify(report);
+      return null;
+    },
+  });
+  try {
+    const main = renderToStaticMarkup(createElement(App)).match(/<main\b[\s\S]*?<\/main>/)?.[0];
+    expect(main).toContain('Importar meu PC');
+    expect(main).toContain('Você já tem');
+    expect(main).toContain(report.cpu!.title);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('liga o título da peça à página do catálogo quando alguma oferta tem a chave do produto', () => {
@@ -49,6 +72,24 @@ it('liga o título da peça à página do catálogo quando alguma oferta tem a c
   } }));
   expect(build).toMatch(/<a href="\/produto\/cpu%3Ateste"[^>]*>Processador de teste<\/a>/);
   expect(build).toContain('title="Memória importada">Memória importada</div>');
+});
+
+it('oferece comparação rápida só para processador e placa de vídeo do catálogo na montagem editável', () => {
+  const noop = () => {};
+  const edit = { report: null, onImport: noop, onOpen: noop, onRemove: noop, onQty: noop, onClear: noop, onOwned: noop };
+  const build = applyPc({}, parseCpuzReport(amd)!);
+  const catalog = (slot: 'cpu' | 'gpu' | 'ram') => {
+    const item = build[slot]!;
+    return { ...item, offers: [{
+      store: 's1' as const, storeSku: slot, title: item.title, url: 'https://s1.example/produto', priceCash: 500, inStock: true,
+      modelKey: slot, collectedAt: '2026-11-24T12:00:00Z', seller: 'S1', marketplace: false, openbox: false, specs: item.specs, productKey: `${slot}:teste`,
+    }] };
+  };
+  const withCatalog = { cpu: catalog('cpu'), gpu: catalog('gpu'), ram: catalog('ram') };
+  const buttons = (html: string) => html.match(/aria-label="Comparar"/g) ?? [];
+  expect(buttons(renderToStaticMarkup(createElement(BuildView, { build: withCatalog, edit })))).toHaveLength(2);
+  expect(buttons(renderToStaticMarkup(createElement(BuildView, { build: { ...withCatalog, cpu: build.cpu }, edit })))).toHaveLength(1);
+  expect(buttons(renderToStaticMarkup(createElement(BuildView, { build: withCatalog })))).toHaveLength(0);
 });
 
 it('aplica a altura compartilhada às ações, inclusive aos links com estilo de botão', () => {
@@ -77,14 +118,20 @@ it('reserva a largura total para os contêineres principais do admin', () => {
   expect(renderToStaticMarkup(createElement(BuildView, { build: {} }))).toMatch(/^<div class="[^"]*\bmax-w-4xl\b/);
 });
 
-it('mostra o orçamento em largura total e começa com as sugestões recolhidas', () => {
+it('abre as recomendações entre o orçamento e o card recolhido de dicas', () => {
   const noop = () => {};
   const html = renderToStaticMarkup(createElement(PcAnalysis, {
     pc: parseCpuzReport(amd)!, onImport: noop, onUpgrade: noop, onToBuild: noop, onForget: noop, onBudget: noop,
   }));
   expect(html).toMatch(/<button[^>]*class="[^"]*w-full[^"]*border-accent-500\/35[^"]*"[^>]*>[\s\S]*?Tem um valor em mente\?/);
-  expect(html).toMatch(/<details class="[^"]*"><summary[^>]*>O que fazer/);
-  expect(html).not.toContain('<h4');
+  const cards = html.match(/<details\b[\s\S]*?<\/details>/g) ?? [];
+  expect(cards).toHaveLength(2);
+  expect(html.indexOf('Tem um valor em mente?')).toBeLessThan(html.indexOf(cards[0]!));
+  expect(cards[0]).toMatch(/^<details open=""[^>]*><summary[^>]*>Resolvem o gargalo, da mais barata/);
+  expect(cards[0]).toContain('Procurando as melhores ofertas de agora');
+  expect(cards[0]).toContain('Ver placas de vídeo');
+  expect(cards[1]).toMatch(/^<details class="[^"]*"><summary[^>]*>O que fazer/);
+  expect(cards[1]).not.toContain('Ver placas de vídeo');
   expect(html.match(/<li class="flex min-h-10 items-center gap-3 px-4 text-sm">/g)).toHaveLength(5);
   expect(html).toMatch(/<span class="text-right font-semibold text-accent-700 dark:text-accent-400">Placa de vídeo limita<\/span>/);
   expect(html.match(/class="bg-accent-500\/35"/g)).toHaveLength(1);

@@ -27,8 +27,6 @@ function set(next: AlertsState) {
 
 export const unreadCount = (list: readonly AlertNotification[]) => list.filter((n) => !n.read).length;
 
-const writeHeaders = (userId: string) => ({ 'content-type': 'application/json', 'x-account': '1', 'x-account-id': userId });
-
 /** Lê os alertas e as notificações da conta (sem login, fica vazio). */
 export async function loadAlerts(): Promise<void> {
   const user = accountStatus().user;
@@ -54,7 +52,12 @@ async function send(method: 'PUT' | 'DELETE' | 'POST', url: string, body?: unkno
   if (!user) throw new AlertError('session');
   let res: Response;
   try {
-    res = await fetch(url, { method, headers: writeHeaders(user.id), ...(body !== undefined && { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10_000) });
+    res = await fetch(url, {
+      method,
+      headers: { 'x-account': '1', 'x-account-id': user.id, ...(body !== undefined && { 'content-type': 'application/json' }) },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(10_000),
+    });
   } catch {
     throw new AlertError('failed');
   }
@@ -75,8 +78,11 @@ export async function saveAlert(key: string, kind: AlertKind, target?: number): 
 }
 
 export async function removeAlert(key: string): Promise<void> {
+  const userId = accountStatus().user?.id;
+  await send('DELETE', `/api/account/alerts/${encodeURIComponent(key)}`);
+  if (accountStatus().user?.id !== userId) return;
   set({ ...state, alerts: state.alerts.filter((a) => a.key !== key) });
-  await send('DELETE', `/api/account/alerts/${encodeURIComponent(key)}`).finally(() => loadAlerts().catch(() => {}));
+  await loadAlerts().catch(() => {});
 }
 
 /** A pessoa viu as notificações (abriu o sino). */

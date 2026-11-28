@@ -48,8 +48,8 @@ const DAY = 86_400_000;
 const REFERENCE_DAYS = 90;
 
 /** Lê o estado do anúncio e o último preço registrado enquanto estava em estoque. */
-export function budgetOffers(db: Db, slot: BuildSlot, mode: BudgetMode, stores: readonly StoreId[], now: number): BudgetOffer[] {
-  const liveSince = new Date(now - DAY).toISOString();
+export function budgetOffers(db: Db, slot: BuildSlot, mode: BudgetMode, stores: readonly StoreId[], now: number, maxLiveAgeHours = 24): BudgetOffer[] {
+  const liveSince = new Date(now - maxLiveAgeHours * 3_600_000).toISOString();
   const since = mode === 'ideal' ? new Date(now - REFERENCE_DAYS * DAY).toISOString() : liveSince;
   const history = mode === 'ideal'
     ? `LEFT JOIN price_points p ON p.listing_id = listings.id AND p.at = (

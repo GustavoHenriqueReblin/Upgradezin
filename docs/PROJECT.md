@@ -35,7 +35,7 @@ No admin, fichas em revisão podem ser concluídas com campos pendentes e reaber
 
 A aba Atividade mostra as telas mais abertas, as ações mais usadas e um histórico filtrável dos últimos 90 dias. O painel identifica contas pelo e-mail e mantém o ID temporário para visitantes. A coleta começa quando a versão com esse recurso entra em uso.
 
-O PC atual pode ser informado marcando Já tenho nas peças da montagem ou importando um relatório do CPU-Z. Os dois caminhos alimentam o diagnóstico e as sugestões de upgrade. O relatório vira só o Meu PC e não mexe na montagem: ao importar, as peças marcadas como Já tenho saem da montagem (o espaço fica vazio).
+O PC atual pode ser informado marcando Já tenho nas peças da montagem ou importando um relatório do CPU-Z. Os dois caminhos alimentam o diagnóstico e as sugestões de upgrade. Na montagem, "Importar meu PC" abre a prévia do relatório salvo ou permite escolher um arquivo. Ao confirmar em "Usar na montagem", as peças lidas entram como "Atual" e ficam fora do total de compra.
 
 ### Implementadas
 
@@ -49,7 +49,7 @@ As páginas públicas de produto, catálogo e guias entregam conteúdo no HTML i
 | Comparador | Seleção de peças de várias categorias (até 5 por categoria), com tabelas separadas e rolagem horizontal, remover e limpar na página e link compartilhado só para ver. CPUs e GPUs têm índices de jogos e, com o PC atual informado, estimativas de ganho, equilíbrio e a coluna da peça atual | §14 |
 | Montagem do PC | Oito categorias, com múltiplos discos NVMe e SATA. Busca e compatibilidade por peça, quantidade na memória, total por loja e na melhor combinação e compartilhamento por link (`/m/<id>`) | §17.1 |
 | Montar pelo orçamento | PC completo ou upgrade do PC atual, com até 3 opções. Acesso pela tela inicial e pelo Identificar gargalo | §17.4 |
-| Informar o PC atual | Marcação Já tenho na montagem ou importação do relatório `.txt` do CPU-Z no navegador. O relatório vira só o Meu PC (não preenche a montagem) | §17.2 |
+| Informar o PC atual | Marcação Já tenho na montagem ou importação do relatório `.txt` do CPU-Z no navegador, com opção de usar as peças lidas na montagem | §17.2 |
 | Identificar gargalo | Equilíbrio processador × placa de vídeo na tela da pessoa (resolução e Hz do monitor), dicas (upgrade, grátis, atenção, observação) e as 3 melhores ofertas de cada dica | §17.3 |
 | Admin (`/admin`) | Lojas, rotina por loja, intervalos, fila, pausas, registro de consultas, cobertura, produtos, fichas (lista, "Ler ficha", preencher/editar à mão, revisão), busca na web, monitor do servidor (CPU, memória, disco, rede), backups e merge de bancos | §9.3 |
 | Rotinas no servidor | Coleta das páginas de categoria, varredura completa (também de madrugada), rotina de fichas, busca na web das fichas, backup noturno | §8.2, §8.3 |
