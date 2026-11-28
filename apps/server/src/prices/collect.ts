@@ -24,6 +24,8 @@ export interface CollectHooks {
   onNeedsHuman?: () => void;
   /** De onde veio a consulta (vai para o registro de consultas do admin). Padrão: busca do site. */
   origin?: AttemptOrigin;
+  /** Conferência de produto: só grava os anúncios já associados a ele e lê uma página da busca. */
+  productSkus?: ReadonlySet<string>;
 }
 
 /**
@@ -62,7 +64,7 @@ const didNotRun = (err: unknown, signal: AbortSignal) => signal.aborted || (err 
  * uma categoria: SearchRedirectError (o que essa página tem, a rotina já lê).
  */
 export function collectText(store: StoreId, category: CategoryId, text: string, signal: AbortSignal, hooks: CollectHooks = {}): Promise<Offer[]> {
-  const key = `${store}|${category}|${text.toLowerCase()}`;
+  const key = JSON.stringify([store, category, text.toLowerCase(), hooks.productSkus && [...hooks.productSkus].sort()]);
   const running = inflight.get(key);
   if (running) return running;
   const job = withStore(store, signal, async () => {
@@ -70,18 +72,19 @@ export function collectText(store: StoreId, category: CategoryId, text: string, 
     const t0 = Date.now();
     const base = { store, kind: 'term' as const, origin: hooks.origin ?? 'search', category, term: text };
     try {
-      const offers = await ADAPTERS[store].search({
+      const matching = (offers: Offer[]) => hooks.productSkus ? offers.filter((o) => hooks.productSkus!.has(o.storeSku)) : offers;
+      const offers = matching(await ADAPTERS[store].search({
         category,
         q: text,
         signal,
         // Quem busca não espera o intervalo entre páginas: só as primeiras.
-        maxPages: config.SEARCH_MAX_PAGES,
+        maxPages: hooks.productSkus ? 1 : config.SEARCH_MAX_PAGES,
         onPage: (info) => {
-          pages.push(...info.offers);
+          pages.push(...matching(info.offers));
           hooks.onPage?.(info);
         },
         onNeedsHuman: hooks.onNeedsHuman,
-      });
+      }));
       saveCollection(getDb(), { store, category, offers, at: new Date().toISOString() });
       logAttempt(base, t0, { count: offers.length });
       return offers;

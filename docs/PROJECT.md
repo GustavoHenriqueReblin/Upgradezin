@@ -45,7 +45,7 @@ As páginas públicas de produto, catálogo e guias entregam conteúdo no HTML i
 |---|---|---|
 | Busca por categoria | Formulário por categoria (potência, soquete, chipset, memória, linha de processador, fabricante de placa de vídeo, capacidade etc.) com a contagem de produtos em estoque em cada opção; o resultado vem do banco, filtrado pelas specs da ficha | §7, §9 |
 | Filtros do resultado | Calculados dos próprios resultados, com contagem; filtros genéricos para cada campo da ficha; ordenações por categoria (R$ por watt, por GB, por TB…) | §7 |
-| Produto | Página do produto (`/produto/<chave>`) com as ofertas de todas as lojas, a ficha completa e o histórico de preço (30/90 dias/tudo), selo "Menor preço em 30 dias" | §9 |
+| Produto | Página do produto (`/produto/<chave>`) com ofertas conferidas nas lojas com busca ao vivo, ficha completa, histórico de preço (30/90 dias/tudo) e selo "Menor preço em 30 dias" | §9 |
 | Comparador | Seleção de peças de várias categorias (até 5 por categoria), com tabelas separadas e rolagem horizontal, remover e limpar na página e link compartilhado só para ver. CPUs e GPUs têm índices de jogos e, com o PC atual informado, estimativas de ganho, equilíbrio e a coluna da peça atual | §14 |
 | Montagem do PC | Oito categorias, com múltiplos discos NVMe e SATA. Busca e compatibilidade por peça, quantidade na memória, total por loja e na melhor combinação e compartilhamento por link (`/m/<id>`) | §17.1 |
 | Montar pelo orçamento | PC completo ou upgrade do PC atual, com até 3 opções. Acesso pela tela inicial e pelo Identificar gargalo | §17.4 |
@@ -53,12 +53,6 @@ As páginas públicas de produto, catálogo e guias entregam conteúdo no HTML i
 | Identificar gargalo | Equilíbrio processador × placa de vídeo na tela da pessoa (resolução e Hz do monitor), dicas (upgrade, grátis, atenção, observação) e as 3 melhores ofertas de cada dica | §17.3 |
 | Admin (`/admin`) | Lojas, rotina por loja, intervalos, fila, pausas, registro de consultas, cobertura, produtos, fichas (lista, "Ler ficha", preencher/editar à mão, revisão), busca na web, monitor do servidor (CPU, memória, disco, rede), backups e merge de bancos | §9.3 |
 | Rotinas no servidor | Coleta das páginas de categoria, varredura completa (também de madrugada), rotina de fichas, busca na web das fichas, backup noturno | §8.2, §8.3 |
-
-### Implementadas, mas escondidas do site
-
-| Funcionalidade | Por quê | Como religar |
-|---|---|---|
-| "Não achou? Buscar nas lojas" (texto livre que vai às lojas) | A varredura completa já traz praticamente todas as peças | `STORE_TEXT_SEARCH = true` em `apps/web/src/App.tsx` |
 
 ### Planejadas
 
@@ -89,7 +83,7 @@ deploy/         serviços e scripts do servidor (fora do git)
 3. A **busca na web** pergunta à IA do Google o JSON da ficha dos produtos que as lojas não completaram (`sheet_web`); o admin completa à mão o resto (`sheet_manual`).
 4. O **site** lê do banco: cada oferta sai com a ficha juntada do produto (`applySheets` em `apps/server/src/prices/offer-sheets.ts`), e as specs da ficha valem no lugar das lidas do título.
 
-O site não consulta a loja na hora (a busca ao vivo existe, desligada por padrão).
+O formulário de busca consulta o banco. A busca por texto e a página individual do produto também consultam as lojas com busca ao vivo ligada no admin.
 
 ---
 

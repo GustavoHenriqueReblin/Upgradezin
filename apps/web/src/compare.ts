@@ -114,7 +114,7 @@ export function comparisonComputer(pc: PcProfile, res: Resolution, hz?: number, 
 }
 
 export async function fetchProduct(key: string, signal?: AbortSignal): Promise<ProductPage> {
-  const response = await fetch(`/api/products/${encodeURIComponent(key)}`, { signal });
+  const response = await fetch(`/api/products/${encodeURIComponent(key)}`, { signal, cache: 'no-store' });
   if (!response.ok) throw new Error(response.status === 404 ? 'not-found' : 'failed');
   return response.json() as Promise<ProductPage>;
 }

@@ -4,6 +4,11 @@ Mudanças de cada versão. Versões no formato `MAIOR.MENOR.CORREÇÃO`: enquant
 
 ## [Não lançado]
 
+- Ao abrir a página de um produto, o site mostra os preços guardados e confere em segundo plano as ofertas nas lojas com busca ao vivo habilitada. Mostra a data do último preço visto quando uma oferta fica sem confirmação.
+- Voltou a opção "Buscar nas lojas" nos resultados. Trocar o texto de busca envia só o novo texto, com os termos do formulário, e preserva as letras da consulta.
+
+- Página do produto: botão para adicionar ou trocar a peça na montagem. Discos entram no próximo espaço disponível. O botão do alerta de preço passou a se chamar "Acompanhar".
+
 - Identificar gargalo: as recomendações usam a mesma janela de preços da busca e mostram quando o preço foi visto. Uma falha ao carregar as recomendações tem mensagem própria.
 
 - Montagem: processadores e placas de vídeo do catálogo têm um botão rápido para adicionar ou remover a peça do comparador.

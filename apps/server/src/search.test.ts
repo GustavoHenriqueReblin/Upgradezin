@@ -6,7 +6,8 @@ import { getDb } from './db/instance.ts';
 import { BlockedError, clearBackoff, SearchRedirectError, useBackoffStorage } from './pace.ts';
 import { saveCollection } from './prices/prices.ts';
 import { setRoutineSettings, stopRoutine, useRoutineStorage } from './prices/routine.ts';
-import { forgetTextSearches, runSearch, storedList } from './search.ts';
+import { checkProductPrices, forgetTextSearches, runSearch, storedList } from './search.ts';
+import { productPage } from './prices/product-page.ts';
 import { useStoreStorage } from './stores.ts';
 
 afterEach(() => {
@@ -67,6 +68,14 @@ describe('busca do site', () => {
     expect(live).toHaveBeenCalledOnce();
   });
 
+  it('busca na loja quando o texto explícito também é um termo do formulário', async () => {
+    prepare({ s1: true, s3: false });
+    const live = vi.spyOn(s1, 'search').mockResolvedValue([]);
+    const { lists } = await run(['750W'], true);
+    expect(live).toHaveBeenCalledWith(expect.objectContaining({ q: '750W' }));
+    expect(lists.get('s1')!.map((offer) => offer.storeSku)).toContain('b');
+  });
+
   it('texto que a loja leva para a página de uma categoria: fica com o banco, sem erro', async () => {
     prepare({ s1: true, s3: false });
     vi.spyOn(s1, 'search').mockRejectedValue(new SearchRedirectError('s1', '/hardware/fontes'));
@@ -89,4 +98,35 @@ describe('busca do site', () => {
       clearBackoff('s1');
     }
   });
+});
+
+it('confere os anúncios da página pelo código, reaproveita a consulta em andamento e mantém preços sem confirmação', async () => {
+  prepare({ s1: true, s3: false });
+  const db = getDb();
+  const key = 'psu:MPE7506ACAGBBR';
+  const old = new Date(Date.now() - 86_400_000).toISOString();
+  const base = { ...psu('s1', 'refresh-1', 'Fonte 750 W', 750), mpn: 'MPE-7506-ACAG-BBR', collectedAt: old };
+  const other = { ...base, storeSku: 'refresh-2', priceCash: 500 };
+  const disabled = { ...base, store: 's3' as const, storeSku: 'refresh-3' };
+  saveCollection(db, { store: 's1', category: 'psu', offers: [base, other], at: old });
+  saveCollection(db, { store: 's3', category: 'psu', offers: [disabled], at: old });
+  db.prepare("UPDATE listings SET product_key = ? WHERE store_sku IN ('refresh-1', 'refresh-2', 'refresh-3')").run(key);
+  const unrelated = { ...base, storeSku: 'unrelated-refresh' };
+  const fresh = { ...base, priceCash: 350, collectedAt: new Date().toISOString() };
+  const live = vi.spyOn(s1, 'search').mockResolvedValue([fresh, unrelated]);
+  const off = vi.spyOn(s3, 'search').mockResolvedValue([]);
+  const read = () => productPage(db, key, ['s1', 's3'])!;
+  const page = read();
+  const check = checkProductPrices(page);
+  expect(checkProductPrices(page)).toBe(check);
+  expect(await check).toBe(1);
+  expect(live).toHaveBeenCalledOnce();
+  expect(live).toHaveBeenCalledWith(expect.objectContaining({ q: base.mpn, maxPages: 1 }));
+  expect(off).not.toHaveBeenCalled();
+  expect(read().offers).toEqual(expect.arrayContaining([
+    expect.objectContaining({ storeSku: base.storeSku, priceCash: 350, collectedAt: fresh.collectedAt }),
+    expect.objectContaining({ storeSku: other.storeSku, priceCash: 500, collectedAt: old }),
+  ]));
+  expect(db.prepare("SELECT 1 FROM listings WHERE store_sku = 'unrelated-refresh'").get()).toBeUndefined();
+  expect(db.prepare("SELECT COUNT(*) AS n FROM price_points WHERE listing_id = (SELECT id FROM listings WHERE store_sku = 'refresh-1')").get()).toMatchObject({ n: 2 });
 });

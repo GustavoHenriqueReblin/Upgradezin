@@ -15,7 +15,12 @@ import {
   type Offer,
 } from '@upgradezin/shared';
 import { applyFilters, commonWords, DEFAULT_FILTERS, matchesText, resetResultFilters, type Filters } from './filters.ts';
-import { MAX_TERMS, planSearch } from './searchPlan.ts';
+import { liveSearchTerms, MAX_TERMS, planSearch } from './searchPlan.ts';
+
+it('troca o texto da busca ao vivo sem voltar a enviar o texto anterior', () => {
+  expect(liveSearchTerms('psu', ['750W', '850W', 'texto anterior'], 'Corsair RM')).toEqual(['750W', '850W', 'Corsair RM']);
+  expect(liveSearchTerms('psu', ['750W', '850W', 'Corsair RM'], '750W')).toEqual(['850W', '750W']);
+});
 
 const f = (patch: Partial<Filters>): Filters => ({ ...DEFAULT_FILTERS, ...patch });
 

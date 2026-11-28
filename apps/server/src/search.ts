@@ -1,4 +1,4 @@
-import { isFormTerm, type CategoryId, type Offer, type SearchParams, type StoreId, type StoreStatusEvent } from '@upgradezin/shared';
+import { isFormTerm, isTextTerm, type CategoryId, type Offer, type ProductPage, type SearchParams, type StoreId, type StoreStatusEvent } from '@upgradezin/shared';
 import { config } from './config.ts';
 import { getDb } from './db/instance.ts';
 import { backoffInfo, BlockedError, SearchRedirectError, PageLimitError, pageLimitUntil, registerSuccess } from './pace.ts';
@@ -35,6 +35,39 @@ export async function runSearch(p: SearchParams, handlers: SearchHandlers, signa
 const background = new AbortController();
 export const stopBackgroundSearches = () => background.abort();
 
+const productChecks = new Map<string, Promise<number>>();
+
+/** Confere o produto pelo código do fabricante, com o mesmo leitor de preços da busca. */
+export function checkProductPrices(page: ProductPage): Promise<number> {
+  const running = productChecks.get(page.key);
+  if (running) return running;
+  const work = withBrowserSession(async () => {
+    const byStore = new Map<StoreId, Offer[]>();
+    for (const offer of page.offers) byStore.set(offer.store, [...(byStore.get(offer.store) ?? []), offer]);
+    const signal = AbortSignal.any([background.signal, AbortSignal.timeout(45_000)]);
+    const freshSince = Date.now() - config.FORCE_MIN_AGE_MIN * 60_000;
+    const counts = await Promise.all([...byStore].map(async ([store, offers]) => {
+      const stale = offers.filter((offer) => !(Date.parse(offer.collectedAt) >= freshSince));
+      const recent = offers.length - stale.length;
+      if (!stale.length || !isLive(store)) return recent;
+      const term = stale.find((offer) => offer.mpn && isTextTerm(offer.mpn))?.mpn ?? stale[0]!.storeSku;
+      if (!isTextTerm(term)) return recent;
+      try {
+        const matched = await collectText(store, page.category, term, signal, { productSkus: new Set(stale.map((offer) => offer.storeSku)) });
+        registerSuccess(store);
+        return recent + matched.length;
+      } catch (err) {
+        // Um anúncio que não pôde ser conferido mantém o último preço e a data no banco.
+        return recent + new Set(partialOf(err).map((offer) => offer.storeSku)).size;
+      }
+    }));
+    return counts.reduce((sum, count) => sum + count, 0);
+  });
+  productChecks.set(page.key, work);
+  work.finally(() => productChecks.delete(page.key)).catch(() => {});
+  return work;
+}
+
 /** Última busca por texto que deu certo em cada loja (loja|categoria|texto): não repete por REVALIDATE_MIN. */
 const searchedAt = new Map<string, number>();
 const textKey = (store: StoreId, category: CategoryId, text: string) => `${store}|${category}|${text.toLowerCase()}`;
@@ -43,10 +76,14 @@ const textKey = (store: StoreId, category: CategoryId, text: string) => `${store
 export const forgetTextSearches = () => searchedAt.clear();
 
 /** Termos do formulário (specs) e textos livres de uma busca, sem repetidos. */
-function splitTerms(category: CategoryId, terms: string[]) {
+function splitTerms(category: CategoryId, terms: string[], text = false) {
   const seen = new Set<string>();
   const list = terms.map((t) => t.trim()).filter((t) => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
-  return { form: list.filter((t) => isFormTerm(category, t)), texts: list.filter((t) => !isFormTerm(category, t)) };
+  const explicit = text ? terms.at(-1)?.trim().toLowerCase() : undefined;
+  return {
+    form: list.filter((t) => isFormTerm(category, t)),
+    texts: list.filter((t) => t.toLowerCase() === explicit || !isFormTerm(category, t)),
+  };
 }
 
 /** O que o banco tem para a busca numa loja: os anúncios que batem com os termos do formulário e os de título com o texto. */
@@ -60,7 +97,7 @@ function fromDb(store: StoreId, category: CategoryId, form: string[], texts: str
 const sweptAt = (store: StoreId, category: CategoryId) => sweepState(getDb(), store, category).doneAt;
 
 async function runStores(p: SearchParams, h: SearchHandlers, signal: AbortSignal, force: boolean) {
-  const { form, texts } = splitTerms(p.category, p.terms);
+  const { form, texts } = splitTerms(p.category, p.terms, p.text);
   if (!form.length && !texts.length) return;
   const db = getDb();
 
@@ -144,8 +181,8 @@ async function runStores(p: SearchParams, h: SearchHandlers, signal: AbortSignal
  * Lista de uma loja para uma busca, só do banco (a mesma conta da busca). Usada pelas telas abertas
  * quando chega coleta nova.
  */
-export function storedList(store: StoreId, category: CategoryId, terms: string[]): Offer[] {
-  const { form, texts } = splitTerms(category, terms);
+export function storedList(store: StoreId, category: CategoryId, terms: string[], text = false): Offer[] {
+  const { form, texts } = splitTerms(category, terms, text);
   return withHistoryStats(getDb(), fromDb(store, category, form, texts));
 }
 

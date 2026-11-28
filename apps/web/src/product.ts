@@ -1,4 +1,5 @@
-import { effectiveCash, isOwnRetailOffer, productPath, type Offer, type ProductGroup } from '@upgradezin/shared';
+import { effectiveCash, isOwnRetailOffer, MAX_BUILD_DRIVES, productPath, type Offer, type ProductGroup, type ProductPage } from '@upgradezin/shared';
+import { buildDrives, editDrive, type BuildItem, type SavedBuild } from './build.ts';
 
 /** Chave do produto no endereço (/produto/<chave>, codificada como em productPath). null: não é a página do produto. */
 export function productKeyFromUrl(path = location.pathname): string | null {
@@ -44,4 +45,23 @@ export function productHref(group: Pick<ProductGroup, 'best' | 'offers'>): strin
 
 export function productKeyOf(group: Pick<ProductGroup, 'best' | 'offers'>): string | undefined {
   return group.best.productKey ?? group.offers.find((o) => o.productKey)?.productKey;
+}
+
+export function productBuildChoice(build: SavedBuild, page: ProductPage) {
+  const slot = page.category;
+  const drives = buildDrives(build);
+  const existing = build[slot];
+  const items = slot === 'ssd' ? drives : existing ? [existing] : [];
+  if (items.some((item) => item.key === page.key || item.offers.some((offer) => offer.productKey === page.key))) {
+    return { status: 'selected' as const };
+  }
+  if (slot === 'ssd' && drives.length >= MAX_BUILD_DRIVES) return { status: 'full' as const };
+
+  const { best, main } = splitOffers(page.offers);
+  const offers = main.length ? main : page.offers;
+  const offer = best ?? offers[0];
+  if (!offer) return { status: 'unavailable' as const };
+  const item: BuildItem = { key: page.key, title: page.title, brand: offer.brand, image: page.image, specs: offer.specs, offers };
+  if (slot === 'ssd') return { status: 'add' as const, next: editDrive(build, drives.length, item) };
+  return { status: existing ? 'replace' as const : 'add' as const, next: { ...build, [slot]: { ...item, qty: existing?.qty } } };
 }

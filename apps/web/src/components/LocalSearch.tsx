@@ -7,7 +7,7 @@ interface Props {
   onChange: (text: string) => void;
   /** Nomes comuns entre os resultados (ver commonWords). */
   suggestions: string[];
-  /** Busca o texto nas lojas (só aparece com um texto que vale como termo e que ainda não foi buscado). */
+  /** Busca o texto nas lojas quando ele vale como termo. */
   onSearchStores?: (text: string) => void;
 }
 
@@ -16,7 +16,7 @@ const titleCase = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 /** Filtra os resultados já carregados pelo título. Não consulta as lojas. */
 export function LocalSearch({ value, onChange, suggestions, onSearchStores }: Props) {
   const terms = textTerms(value);
-  const text = value.trim().replace(/s+/g, ' ');
+  const text = value.trim().replace(/\s+/g, ' ');
   const canSearch = !!onSearchStores && isTextTerm(text);
   const toggle = (w: string) => onChange(terms.includes(w) ? terms.filter((t) => t !== w).join(' ') : [...terms, w].join(' '));
   const chips = [...new Set([...terms, ...suggestions])];

@@ -52,7 +52,7 @@ export function AlertButton({ product, iconOnly = false }: { product: Product; i
   const alert = user ? alerts.find((a) => a.key === product.productKey) : undefined;
   const ringing = notifications.some((n) => !n.read && n.key === product.productKey);
   const Icon = ringing ? BellRing : Bell;
-  const label = alert ? 'Preço acompanhado' : 'Acompanhar preço';
+  const label = alert ? 'Preço acompanhado' : iconOnly ? 'Acompanhar preço' : 'Acompanhar';
   return (
     <>
       <button type="button" onClick={() => {

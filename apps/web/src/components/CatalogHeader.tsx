@@ -7,13 +7,16 @@ import { MyPcButton } from './MyPc.tsx';
 import { BuildAction } from './HeaderActions.tsx';
 import { AlertsShortcut } from './PriceAlerts.tsx';
 import { searchCategoryHref } from '../uiState.ts';
-import { buildPartCount, loadBuild } from '../build.ts';
+import { buildPartCount, loadBuild, type SavedBuild } from '../build.ts';
 import { currentPc, loadPc } from '../pc.ts';
 
 /** Cabeçalho das páginas de produto e comparação: largura toda, como o da busca. Aqui o Meu PC só mostra o PC guardado. */
 /** `comparing`: na página de comparação, o atalho Comparar fica ativo. */
-export function CatalogHeader({ title, category = 'gpu', comparing = false }: { title?: string; category?: CategoryId; comparing?: boolean }) {
-  const [build] = useState(loadBuild);
+export function CatalogHeader({ title, category = 'gpu', comparing = false, build: currentBuild }: {
+  title?: string; category?: CategoryId; comparing?: boolean; build?: SavedBuild;
+}) {
+  const [savedBuild] = useState(loadBuild);
+  const build = currentBuild ?? savedBuild;
   const pc = currentPc(loadPc(), build);
   return (
     <header className="sticky top-0 z-20 border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">

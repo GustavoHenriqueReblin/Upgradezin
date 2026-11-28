@@ -2,13 +2,37 @@ import { expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Offer, ProductPage } from '@upgradezin/shared';
-import { parseCpuzReport } from '@upgradezin/shared';
+import { MAX_BUILD_DRIVES, parseCpuzReport } from '@upgradezin/shared';
 import amd from '../../../packages/shared/fixtures/cpuz/amd-am4-rx6600.txt?raw';
 import { compareKeys, compareUrl, comparisonComputer, comparisonCpuCompatibility, comparisonMetrics, comparisonName, groupComparison, rankComparison, relativeGain, sameKeys } from './compare.ts';
 import { screenFromUrl, screenUrl, searchCategoryFromUrl } from './uiState.ts';
 import { ComparisonPage } from './components/ComparisonPage.tsx';
 import { ProductPage as ProductView } from './components/ProductPage.tsx';
 import { CatalogHeader } from './components/CatalogHeader.tsx';
+import { productBuildChoice } from './product.ts';
+import { buildDrives, type BuildItem } from './build.ts';
+
+it('adiciona a peça da página à montagem, identifica a mesma peça e mantém a quantidade ao trocar memória', () => {
+  const offer = { store: 's1', storeSku: '1', title: 'Memória', priceCash: 300, inStock: false, specs: { ramCapacity: 16 }, productKey: 'ram:1' } as Offer;
+  const page: ProductPage = { key: 'ram:1', category: 'ram', title: offer.title, values: {}, offers: [offer] };
+  const previous = { key: 'ram:antiga', title: 'Memória antiga', qty: 2, specs: {}, offers: [], current: true } as const;
+  expect(productBuildChoice({}, page)).toMatchObject({ status: 'add', next: { ram: { key: page.key, specs: offer.specs, offers: [offer] } } });
+  const choice = productBuildChoice({ ram: { ...previous, offers: [] } }, page);
+  expect(choice).toMatchObject({ status: 'replace', next: { ram: { qty: 2, key: page.key } } });
+  expect(choice.next?.ram?.current).toBeUndefined();
+  const pickedFromSearch: BuildItem = { key: 'grupo', title: offer.title, specs: offer.specs, offers: [offer] };
+  expect(productBuildChoice({ ram: pickedFromSearch }, page)).toEqual({ status: 'selected' });
+});
+
+it('acrescenta um disco pelo produto e conserva os discos já escolhidos', () => {
+  const offer = { store: 's1', storeSku: '2', title: 'SSD novo', priceCash: 500, inStock: true, specs: { ssdCapacity: 1000 } } as Offer;
+  const page: ProductPage = { key: 'ssd:novo', category: 'ssd', title: offer.title, values: {}, offers: [offer] };
+  const disk: BuildItem = { key: 'ssd:atual', title: 'SSD atual', specs: {}, offers: [], current: true };
+  const next = productBuildChoice({ ssd: disk }, page).next!;
+  expect(buildDrives(next).map(({ key }) => key)).toEqual([disk.key, page.key]);
+  expect(productBuildChoice(next, page)).toEqual({ status: 'selected' });
+  expect(productBuildChoice({ ssd: disk, extraDrives: Array(MAX_BUILD_DRIVES - 1).fill(disk) }, page)).toEqual({ status: 'full' });
+});
 
 it('usa o mesmo cabeçalho com a marca Upgradezin no produto e no comparador', () => {
   vi.stubGlobal('location', { search: '' });

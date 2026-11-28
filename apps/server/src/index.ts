@@ -39,7 +39,7 @@ import { askNextNow, clearWebPause, requeueHumanReview, rereadWebAnswers, setWeb
 import { startProductKeys } from './prices/identity.ts';
 import { setSheetRoutine, sheetNextAt, sheetRoutineBusy, sheetRoutineSettings, startSheetRoutine, stopSheetRoutine, useSheetRoutineStorage } from './prices/sheet-routine.ts';
 import { routineInfo, routineSettings, setRoutineSettings, startRoutine, stopRoutine, useRoutineStorage } from './prices/routine.ts';
-import { runSearch, stopBackgroundSearches, storedList } from './search.ts';
+import { checkProductPrices, runSearch, stopBackgroundSearches, storedList } from './search.ts';
 import { onCollected } from './prices/events.ts';
 import { clientIp, forceLimiter, registerSecurity, searchStreams, shareLimiter, textLimiter, watchStreams } from './security.ts';
 import { ACTIVE_STORES, adminStores, publicStores, saveStoreConfig, storeConfig, sweepPaths, useStoreStorage } from './stores.ts';
@@ -84,9 +84,11 @@ const SearchQuery = z.object({
 }).superRefine((v, ctx) => {
   // Só os termos que o formulário gera (respondidos pelo banco). Exceção: com text=1, um texto livre
   // (isTextTerm), que vai às lojas, limitado por pessoa por hora (TEXT_SEARCHES_PER_HOUR).
-  const free = v.terms.filter((t) => !isFormTerm(v.category, t));
-  const ok = v.text && free.length <= 1 && free.every(isTextTerm);
-  if (!ok) for (const t of free) ctx.addIssue({ code: 'custom', path: ['terms'], message: `Termo não aceito: ${t.slice(0, 40)}` });
+  const form = v.text ? v.terms.slice(0, -1) : v.terms;
+  for (const t of form.filter((t) => !isFormTerm(v.category, t))) {
+    ctx.addIssue({ code: 'custom', path: ['terms'], message: `Termo não aceito: ${t.slice(0, 40)}` });
+  }
+  if (v.text && !isTextTerm(v.terms.at(-1) ?? '')) ctx.addIssue({ code: 'custom', path: ['terms'], message: 'Texto de busca não aceito' });
 });
 
 // Pausas por bloqueio sobrevivem a reinício (meta "backoff:<loja>").
@@ -377,6 +379,18 @@ app.get('/api/products/:key', async (req, reply) => {
   return page;
 });
 
+/** Só a página individual pede conferência. Comparador e páginas públicas continuam lendo do banco. */
+app.post('/api/products/:key/refresh', async (req, reply) => {
+  if (req.headers['x-product-refresh'] !== '1') return reply.code(403).send({ error: 'forbidden' });
+  const { key } = req.params as { key: string };
+  const db = getDb();
+  const page = key.length <= 200 ? productPage(db, key, ACTIVE_STORES) : undefined;
+  if (!page) return reply.code(404).send({ error: 'not-found' });
+  if (!forceLimiter.take(clientIp(req))) return reply.code(429).send({ error: 'too-many-requests' });
+  const checked = await checkProductPrices(page);
+  return { page: productPage(db, key, ACTIVE_STORES) ?? page, checked };
+});
+
 /**
  * SSE de novidades para a tela de resultado aberta (depois que a busca termina): quando uma coleta
  * grava no banco algo da categoria (rotina, varredura, busca de outra pessoa), manda a lista nova
@@ -388,7 +402,7 @@ app.get('/api/watch', async (req, reply) => {
   if (!parsed.success) return reply.code(400).send({ error: z.prettifyError(parsed.error) });
   const ip = clientIp(req);
   if (!watchStreams.acquire(ip)) return reply.code(429).send({ error: 'too-many-requests' });
-  const { category, terms, stores } = parsed.data;
+  const { category, terms, stores, text } = parsed.data;
 
   reply.hijack();
   const res = reply.raw;
@@ -408,7 +422,7 @@ app.get('/api/watch', async (req, reply) => {
       setTimeout(() => {
         timers.delete(e.store);
         try {
-          const offers = storedList(e.store, category, terms);
+          const offers = storedList(e.store, category, terms, text);
           write(`event: offers\ndata: ${JSON.stringify({ store: e.store, offers, partial: false })}\n\n`);
           write(`event: fresh\ndata: ${JSON.stringify({ store: e.store, count: offers.length, at: e.at })}\n\n`);
         } catch (err) {
@@ -434,7 +448,7 @@ app.get('/api/search/stream', async (req, reply) => {
   if (!searchStreams.acquire(ip)) return reply.code(429).send({ error: 'too-many-requests' });
   const { force: wantsForce, ...params } = parsed.data;
   // Texto livre além do limite por hora: a busca segue só com os termos do formulário.
-  if (params.text && params.terms.some((t) => !isFormTerm(params.category, t)) && !textLimiter.take(ip)) {
+  if (params.text && !textLimiter.take(ip)) {
     params.terms = params.terms.filter((t) => isFormTerm(params.category, t));
     params.text = false;
     if (!params.terms.length) {

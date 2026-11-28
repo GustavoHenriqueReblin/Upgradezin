@@ -14,10 +14,11 @@ import {
 import { buildDrives, buildPartCount, checkCandidate, editDrive, itemFromGroup, itemFromPc, loadBuild, MAX_QTY, sanitizeBuild, saveBuild, slotFilters, toBuild, type SavedBuild } from './build.ts';
 import { discountOf, SORT_LABEL } from './format.ts';
 import { applyFilters, CATEGORY_SORTS, commonWords, DEFAULT_FILTERS, resetResultFilters, type Filters } from './filters.ts';
-import { MAX_TERMS, planSearch } from './searchPlan.ts';
+import { liveSearchTerms, planSearch } from './searchPlan.ts';
 import { storeIds, storeName } from './stores.ts';
 import { settleStatus, useSearch, type Fresh, type SearchSnapshot } from './useSearch.ts';
 import { BuildView } from './components/BuildView.tsx';
+import { productKeyOf } from './product.ts';
 import { loadSharedBuild, sharedIdFromUrl, type SharedBuild } from './share.ts';
 import { trackActivity, useActivityView } from './activity.ts';
 import { loadUi, saveUi, screenFromUrl, screenUrl, type Screen } from './uiState.ts';
@@ -340,12 +341,6 @@ export function App() {
   };
 
   /**
-   * "Não achou? Buscar nas lojas" desligado por enquanto: a varredura completa das lojas já traz
-   * praticamente todas as peças. Para voltar, true.
-   */
-  const STORE_TEXT_SEARCH = false;
-
-  /**
    * "Buscar nas lojas" do filtro de texto: os termos da busca atual mais o texto, que vai às lojas
    * como termo próprio (na S2, que rende uma página por consulta, a página já traz o produto). O filtro de
    * texto continua, então a tela mostra o que bate com ele.
@@ -353,8 +348,7 @@ export function App() {
   const searchText = (text: string) => {
     if (!category) return;
     trackActivity({ screen: 'results', action: 'search', category });
-    const base = (lastTerms ?? []).filter((t) => t.toLowerCase() !== text.toLowerCase());
-    search(category, [...base.slice(-(MAX_TERMS - 1)), text], storeIds(), true);
+    search(category, liveSearchTerms(category, lastTerms ?? [], text), storeIds(), true);
   };
 
   const filtered = useMemo(() => applyFilters(offers, filters), [offers, filters]);
@@ -778,7 +772,7 @@ export function App() {
                 value={filters.text}
                 onChange={(text) => changeFilters({ ...filters, text })}
                 suggestions={suggestions}
-                onSearchStores={!STORE_TEXT_SEARCH || running || lastTerms?.some((t) => t.toLowerCase() === filters.text.trim().replace(/s+/g, ' ').toLowerCase()) ? undefined : searchText}
+                onSearchStores={running ? undefined : searchText}
               />
             )}
 
@@ -801,17 +795,20 @@ export function App() {
             )}
 
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {shown.map((g) => (
-                <ProductCard
-                  compareCategory={category ?? undefined}
-                  key={g.key}
-                  group={g}
-                  compat={compat?.get(g.key)}
-                  onPick={pickSlot ? () => pickPart(g) : undefined}
-                  picked={pickedItem?.key === g.key}
-                  replacing={!!pickedItem && pickedItem.key !== g.key}
-                />
-              ))}
+              {shown.map((g) => {
+                const picked = !!pickedItem && (pickedItem.key === g.key || pickedItem.key === productKeyOf(g));
+                return (
+                  <ProductCard
+                    compareCategory={category ?? undefined}
+                    key={g.key}
+                    group={g}
+                    compat={compat?.get(g.key)}
+                    onPick={pickSlot ? () => pickPart(g) : undefined}
+                    picked={picked}
+                    replacing={!!pickedItem && !picked}
+                  />
+                );
+              })}
               {running && shown.length < 6 && Array.from({ length: 6 - shown.length }, (_, i) => <SkeletonCard key={`sk${i}`} />)}
             </div>
           </section>

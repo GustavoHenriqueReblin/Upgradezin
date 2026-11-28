@@ -8,6 +8,7 @@ import {
   GPU_ANY_QUERY,
   GPU_MAKER_QUERY,
   GPU_MAKERS,
+  isFormTerm,
   MEMORY_TYPES,
   SSD_INTERFACES,
   SSD_TERMS,
@@ -26,6 +27,13 @@ export interface SearchPlan {
 
 /** Limite de termos por busca na API (cada termo é uma consulta em cada loja). */
 export const MAX_TERMS = 8;
+
+/** A API espera o texto livre por último, depois de termos válidos do formulário. */
+export function liveSearchTerms(category: CategoryId, previous: string[], text: string): string[] {
+  const terms = previous.filter((term) => isFormTerm(category, term) && term.toLowerCase() !== text.toLowerCase()).slice(-(MAX_TERMS - 1));
+  while (terms.length && [...terms, text].join(',').length > 200) terms.shift();
+  return [...terms, text];
+}
 
 const notReady = (label: string): SearchPlan => ({ ready: false, terms: [], label });
 

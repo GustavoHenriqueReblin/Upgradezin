@@ -92,11 +92,14 @@ export function PriceHistoryBody({ offers }: { offers: Offer[] }) {
   const [table, setTable] = useState(false);
 
   useEffect(() => {
+    const controller = new AbortController();
     const items = offers.map((o) => `${o.store}:${o.storeSku}`).join(',');
-    fetch(`/api/prices/history?items=${encodeURIComponent(items)}`)
+    setFailed(false);
+    fetch(`/api/prices/history?items=${encodeURIComponent(items)}`, { signal: controller.signal, cache: 'no-store' })
       .then((r) => (r.ok ? (r.json() as Promise<ListingHistory[]>) : Promise.reject(new Error(String(r.status)))))
-      .then(setData)
-      .catch(() => setFailed(true));
+      .then((data) => { if (!controller.signal.aborted) setData(data); })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
   }, [offers]);
 
   const now = useMemo(() => Date.now(), [data]);

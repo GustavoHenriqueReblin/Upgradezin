@@ -110,6 +110,7 @@ describe('tela', () => {
     const { AlertButton, AlertDialog, LoginDialog, suggestedTarget } = await import('./components/PriceAlerts.tsx');
     const product = { productKey: 'gpu:1', category: 'gpu' as const, title: 'Placa RTX 5060', price: 2000 };
     expect(renderToStaticMarkup(createElement(AlertButton, { product, iconOnly: true }))).toContain('aria-label="Acompanhar preço"');
+    expect(renderToStaticMarkup(createElement(AlertButton, { product }))).toMatch(/aria-label="Acompanhar"[^>]*>[\s\S]*?<\/svg> Acompanhar<\/button>/);
     status.value = { enabled: false, user: null };
     expect(renderToStaticMarkup(createElement(AlertButton, { product, iconOnly: true }))).toBe('');
     expect(renderToStaticMarkup(createElement(LoginDialog, { onClose: () => {} }))).toContain('href="/api/account/google"');

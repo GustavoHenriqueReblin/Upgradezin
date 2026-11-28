@@ -1,9 +1,10 @@
 import { trackActivity, useActivityView } from '../activity.ts';
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ExternalLink, Ticket, TrendingDown } from 'lucide-react';
+import { Check, ChevronDown, ExternalLink, Plus, RefreshCw, Ticket, TrendingDown } from 'lucide-react';
 import { CATEGORY_DEFS, effectiveCash, sheetRows, type Offer, type ProductPage as ProductPageData } from '@upgradezin/shared';
 import { ago, brl } from '../format.ts';
-import { splitOffers } from '../product.ts';
+import { productBuildChoice, splitOffers } from '../product.ts';
+import { loadBuild, saveBuild, type SavedBuild } from '../build.ts';
 import { storeName } from '../stores.ts';
 import { PriceHistoryBody } from './PriceHistory.tsx';
 import { CouponLine, lowBadge, PromoLine } from './ProductCard.tsx';
@@ -20,13 +21,32 @@ import { CatalogHeader } from './CatalogHeader.tsx';
 export function ProductPage({ productKey }: { productKey: string }) {
   const [page, setPage] = useState<ProductPageData | null>(null);
   const [error, setError] = useState<'not-found' | 'failed' | null>(null);
+  const [build, setBuild] = useState(loadBuild);
+  const [checking, setChecking] = useState<'pending' | 'checked' | 'partial'>('pending');
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchProduct(productKey, controller.signal)
-      .then((p) => {
+    const { signal } = controller;
+    setPage(null);
+    setError(null);
+    setChecking('pending');
+    fetchProduct(productKey, signal)
+      .then(async (p) => {
+        if (signal.aborted) return;
         setPage(p);
         document.title = `${p.title} | Preço e ficha técnica · Upgradezin`;
+        try {
+          const response = await fetch(`/api/products/${encodeURIComponent(productKey)}/refresh`, {
+            method: 'POST', headers: { 'x-product-refresh': '1' }, cache: 'no-store', signal,
+          });
+          if (!response.ok) throw new Error(String(response.status));
+          const updated = await response.json() as { page: ProductPageData; checked: number };
+          if (signal.aborted) return;
+          setPage(updated.page);
+          setChecking(updated.checked >= updated.page.offers.length ? 'checked' : 'partial');
+        } catch {
+          if (!signal.aborted) setChecking('partial');
+        }
       })
       .catch((e: Error) => { if (!controller.signal.aborted) setError(e.message === 'not-found' ? 'not-found' : 'failed'); });
     return () => controller.abort();
@@ -34,14 +54,23 @@ export function ProductPage({ productKey }: { productKey: string }) {
 
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
-      <CatalogHeader category={page?.category} />
+      <CatalogHeader category={page?.category} build={build} />
       <main className="mx-auto max-w-5xl space-y-4 px-4 py-6">
         {error ? (
           <p className="py-16 text-center text-zinc-500">{error === 'not-found' ? 'Produto não encontrado.' : 'Não foi possível carregar agora.'}</p>
         ) : !page ? (
           <p className="py-16 text-center text-zinc-500">Carregando…</p>
         ) : (
-          <Content page={page} />
+          <>
+            <p role="status" className="text-sm text-zinc-500">
+              {checking === 'pending' ? 'Conferindo os preços nas lojas…' : checking === 'checked' ? 'Preços conferidos recentemente.'
+                : 'Algumas ofertas ficaram com o último preço registrado. Confira a data de cada uma.'}
+            </p>
+            <Content page={page} build={build} onBuildChange={(next) => {
+              saveBuild(next);
+              setBuild(next);
+            }} />
+          </>
         )}
       </main>
     </div>
@@ -50,7 +79,7 @@ export function ProductPage({ productKey }: { productKey: string }) {
 
 const offerKey = (o: Offer) => `${o.store}-${o.storeSku}`;
 
-function Content({ page }: { page: ProductPageData }) {
+function Content({ page, build, onBuildChange }: { page: ProductPageData; build: SavedBuild; onBuildChange: (next: SavedBuild) => void }) {
   useActivityView({ screen: 'product', category: page.category, product: page.key });
   // Padrão da busca: só o novo vendido pela própria loja; produto aberto e outros vendedores atrás do botão.
   const { rest, others, best, othersInStock, history } = useMemo(() => splitOffers(page.offers), [page.offers]);
@@ -58,6 +87,27 @@ function Content({ page }: { page: ProductPageData }) {
   const rows = sheetRows(page.category, page.values);
   const price = best ? effectiveCash(best) : 0;
   const low = best ? lowBadge(best, price) : null;
+  const choice = productBuildChoice(build, page);
+  const ActionIcon = choice.status === 'replace' ? RefreshCw : Plus;
+  const control = 'button-link inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-zinc-300 px-3 text-sm font-medium hover:border-accent-500 dark:border-zinc-700';
+  const actions = (
+    <>
+      {choice.status === 'selected' ? (
+        <a href="/montagem" className={control}><Check aria-hidden="true" className="h-4 w-4" /> Na montagem</a>
+      ) : choice.next ? (
+        <button type="button" className={control} onClick={() => {
+          trackActivity({ screen: 'build', action: 'buildAdd', category: page.category, product: page.key });
+          onBuildChange(choice.next);
+        }}>
+          <ActionIcon aria-hidden="true" className="h-4 w-4" /> {choice.status === 'replace' ? 'Trocar na montagem' : 'Adicionar à montagem'}
+        </button>
+      ) : choice.status === 'full' ? (
+        <a href="/montagem" className={control}>Ver discos na montagem</a>
+      ) : null}
+      <AlertButton product={{ productKey: page.key, category: page.category, title: page.title, ...(best && { price }) }} />
+      <CompareButton category={page.category} productKey={page.key} />
+    </>
+  );
   return (
     <>
       <section className="flex flex-col gap-4 rounded-xl border border-zinc-200 bg-white p-4 sm:flex-row dark:border-zinc-800 dark:bg-zinc-900">
@@ -74,6 +124,7 @@ function Content({ page }: { page: ProductPageData }) {
                   À vista{price < best.priceCash ? ' com Cupom' : ''} · {storeName(best.store)}
                 </div>
                 <div className="text-3xl font-bold tabular-nums">{brl(price)}</div>
+                <p className="text-xs text-zinc-500">Preço visto {ago(best.collectedAt)}</p>
                 {low && (
                   <div className="mt-0.5 flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                     <TrendingDown className="h-3.5 w-3.5 shrink-0" /> {low}
@@ -93,8 +144,7 @@ function Content({ page }: { page: ProductPageData }) {
                 >
                   Ver na loja <ExternalLink className="h-4 w-4" />
                 </a>
-                <AlertButton product={{ productKey: page.key, category: page.category, title: page.title, price: effectiveCash(best) }} />
-                <CompareButton category={page.category} productKey={page.key} />
+                {actions}
               </div>
             </div>
           ) : (
@@ -106,8 +156,7 @@ function Content({ page }: { page: ProductPageData }) {
                 </div>
               )}
               <div className="mt-2 flex flex-wrap gap-2">
-                <AlertButton product={{ productKey: page.key, category: page.category, title: page.title }} />
-                <CompareButton category={page.category} productKey={page.key} />
+                {actions}
               </div>
             </div>
           )}

@@ -190,7 +190,7 @@ async function resolveCoupons(offers: Offer[], signal: AbortSignal) {
         hit = { at: Date.now(), value: couponFromS1ProductHtml(html, code) };
         couponCache.set(code, hit);
       } catch (err) {
-        if (signal.aborted) throw err;
+        if (signal.aborted || err instanceof BlockedError) throw err;
         continue; // sem a porcentagem, o item mostra só o nome do cupom
       }
     }

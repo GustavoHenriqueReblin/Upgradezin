@@ -429,6 +429,8 @@ Os botões de ação do site e do admin compartilham a altura mínima de 40 px n
 - **Identificar gargalo** ([§17.3](#173-identificar-gargalo-e-sugerir-upgrades)): entrada na tela inicial. Sem PC importado, explica e abre a importação; com PC, mostra no topo "Esquecer meu PC" (apaga o perfil do navegador), "Trocar relatório" e "Levar para a montagem"; depois o veredito com o medidor de equilíbrio, as peças lidas (a fonte com "Informar"/"Alterar", que abre a prévia da importação) e "O que fazer" (cada sugestão com o selo Upgrade, Grátis, Atenção ou Observação e, quando é peça, o botão que abre a busca filtrada).
   - **Compartilhar** grava uma cópia da montagem no servidor e copia o link curto (`/m/<id>`); o botão vira "Link copiado". Clicar de novo sem mudar a montagem copia o mesmo link. Quem abre vê a montagem só para leitura (preços atualizados pelo banco, compatibilidade e totais) e pode "Usar esta montagem" (troca a própria, com confirmação se já houver peças) ou ir para a própria. O link usa o endereço da página: aberto pelo link do servidor (túnel), funciona fora de casa; aberto em `localhost`, só na mesma máquina.
 
+Ao abrir a página individual, `GET /api/products/:key` mostra o catálogo guardado e `POST /api/products/:key/refresh` confere os anúncios em segundo plano. Nas lojas com busca ao vivo ligada, a conferência procura pelo código do fabricante ou pelo código do anúncio, lendo a primeira página de resultados pela fila da loja. Só grava anúncios que já pertencem ao produto. Ofertas recentes (`FORCE_MIN_AGE_MIN`) e conferências simultâneas são reaproveitadas. Em caso de pausa, limite ou anúncio sem confirmação, a página mantém o preço anterior com sua data. O comparador e a página pública sem JavaScript leem o catálogo guardado.
+
 ### 9.3 Admin (`/admin`)
 
 Tela de quem opera o servidor, em pacote separado do app (carregado só em `/admin`). Desligado sem `ADMIN_USER` e `ADMIN_PASSWORD` no `.env` (senha de 10+ caracteres): aí `/api/admin/*` responde 404 e a tela diz como ligar.
@@ -804,6 +806,8 @@ Diagnóstico e orçamento compartilham os botões Importar meu PC e Informar pe�
 Na tela inicial, o card Identificar gargalo mostra o modelo curto do processador quando há espaço ao lado da descrição.
 
 A tela Montar peça por peça agrupa os componentes em uma lista única, com as ações de cada peça junto dela e o total fixo no rodapé. O título abre a página do produto quando alguma oferta tem a chave do catálogo, seguindo a mesma regra da busca. Na montagem editável, processadores e placas de vídeo com essa chave têm um atalho para entrar ou sair da seleção do comparador.
+
+Na página do produto, "Adicionar à montagem" preenche a categoria e atualiza a contagem no cabeçalho. Quando o espaço já tem outra peça, "Trocar na montagem" substitui a peça e mantém a quantidade de memória. Discos entram no próximo espaço disponível. O botão de alerta na página se chama "Acompanhar".
 
 O primeiro disco fica em `ssd`, e os demais em `extraDrives`. A compatibilidade compara a quantidade de discos M.2 e SATA com os slots e portas informados na ficha da placa-mãe. Quando a ficha declara compartilhamento de portas SATA ou de linhas com vídeo, a montagem avisa para conferir a posição no manual. A ficha ainda não descreve as combinações de portas e slots por modelo. Esses avisos vêm do texto guardado da ficha e não entram na fila de perguntas da busca web.
 
