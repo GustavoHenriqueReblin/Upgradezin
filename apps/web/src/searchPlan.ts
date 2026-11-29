@@ -19,7 +19,7 @@ import type { Filters } from './filters.ts';
 
 export interface SearchPlan {
   ready: boolean;
-  /** Termos enviados às lojas, um por vez. */
+  /** Termos do formulário enviados ao servidor. */
   terms: string[];
   /** Texto do botão principal. */
   label: string;
@@ -39,7 +39,7 @@ const notReady = (label: string): SearchPlan => ({ ready: false, terms: [], labe
 
 /**
  * Transforma o que o usuário escolheu na tela "montar a busca" em termos
- * pequenos para as lojas (nunca a categoria inteira).
+ * curtos para o servidor. Alguns representam a categoria inteira.
  */
 function plan(category: CategoryId, f: Filters): SearchPlan {
   switch (category) {

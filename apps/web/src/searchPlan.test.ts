@@ -133,12 +133,11 @@ describe('busca local nos resultados', () => {
   });
 });
 
-describe('termos da busca × rotina de coleta', () => {
-  // A rotina mantém no banco os termos de allSearchTerms(); a busca do site precisa gerar só termos dessa lista.
+describe('termos do formulário aceitos pelo servidor', () => {
   const universe = new Set(allSearchTerms().map((t) => `${t.category}|${t.term.toLowerCase()}`));
   const covered = (category: CategoryId, terms: string[]) => terms.every((t) => universe.has(`${category}|${t.toLowerCase()}`));
 
-  it('toda opção do formulário gera termos que a rotina coleta', () => {
+  it('lista os termos que o formulário gera nas oito categorias', () => {
     for (const w of PSU_POWERS) expect(covered('psu', planSearch('psu', f({ watts: [w] })).terms)).toBe(true);
     for (const socket of SOCKETS) {
       expect(covered('motherboard', planSearch('motherboard', f({ sockets: [socket] })).terms)).toBe(true);

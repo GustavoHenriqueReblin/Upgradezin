@@ -59,7 +59,7 @@ registerSecurity(app);
 
 const SearchQuery = z.object({
   category: z.enum(ENABLED_CATEGORIES as [CategoryId, ...CategoryId[]]),
-  /** Termos separados por vírgula (ex. "750W,850W"). Obrigatório: nunca a categoria inteira. */
+  /** Um ou mais termos separados por vírgula. O nome da categoria representa uma busca geral. */
   terms: z
     .string()
     .max(200)

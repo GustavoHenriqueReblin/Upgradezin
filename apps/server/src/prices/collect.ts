@@ -16,7 +16,7 @@ import { recordSweepFailure, recordSweepPage } from './sweep.ts';
 
 const ADAPTERS: Record<StoreId, StoreAdapter> = { s1, s2, s3 };
 
-/** Buscas por texto em andamento por (loja, categoria, texto): duas pessoas buscando o mesmo não repetem a consulta. */
+/** Consultas em andamento: duas pessoas buscando o mesmo não repetem a consulta na loja. */
 const inflight = new Map<string, Promise<Offer[]>>();
 
 export interface CollectHooks {
@@ -114,6 +114,39 @@ export function collectText(store: StoreId, category: CategoryId, text: string, 
 
 /** A loja sabe ler a página de uma categoria (rotina de preços). */
 export const canSweep = (store: StoreId) => !!ADAPTERS[store].sweepPage;
+
+/** Atualiza a primeira página de uma categoria pela busca, sem avançar a volta da rotina. */
+export function collectSearchCategory(store: StoreId, category: CategoryId, path: string, signal: AbortSignal): Promise<Offer[]> {
+  const url = storeConfig(store).url + path;
+  const key = JSON.stringify([store, category, url]);
+  const running = inflight.get(key);
+  if (running) return running;
+  const job = withStore(store, signal, async () => {
+    const t0 = Date.now();
+    const base = { store, kind: 'sweep' as const, origin: 'search' as const, category, page: 1 };
+    try {
+      const { offers } = await ADAPTERS[store].sweepPage!({ category, url, page: 1, signal, fresh: true });
+      saveCategoryOffers(store, category, offers);
+      logAttempt(base, t0, { count: offers.length });
+      return offers;
+    } catch (err) {
+      if (!didNotRun(err, signal)) {
+        logAttempt(base, t0, { count: 0, err });
+        if (err instanceof BlockedError) registerBlock(store, err.reason);
+      }
+      throw err;
+    }
+  }, { priority: true });
+  inflight.set(key, job);
+  job.finally(() => inflight.delete(key)).catch(() => {});
+  return job;
+}
+
+function saveCategoryOffers(store: StoreId, category: CategoryId, offers: Offer[]) {
+  const db = getDb();
+  const keep = offers.filter((o) => o.inStock || hasListing(db, store, o.storeSku));
+  saveCollection(db, { store, category, offers: keep, at: new Date().toISOString() });
+}
 
 export interface SweepPageResult {
   /** Ofertas lidas e gravadas (as esgotadas só entram se o anúncio já existia). */
@@ -237,9 +270,7 @@ export function probeSweepPage(
     const base = { store, kind: 'sweep' as const, origin: 'admin' as const, category, page };
     try {
       const r = await adapter.sweepPage!({ category, url, page, signal, fresh: opts.fresh ?? true });
-      const db = getDb();
-      const keep = r.offers.filter((o) => o.inStock || hasListing(db, store, o.storeSku));
-      saveCollection(db, { store, category, offers: keep, at: new Date().toISOString() });
+      saveCategoryOffers(store, category, r.offers);
       logAttempt(base, t0, { count: r.offers.length });
       return { status: 'ok', url: shown, count: r.offers.length, inStock: r.inStock, totalPages: r.totalPages, ...(r.via && { via: r.via }), ms: Date.now() - t0 };
     } catch (err) {

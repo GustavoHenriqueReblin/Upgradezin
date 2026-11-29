@@ -39,6 +39,8 @@ O PC atual pode ser informado marcando Já tenho nas peças da montagem ou impor
 
 ### Implementadas
 
+Nas oito categorias, a Busca ao vivo usa a página salva em Lojas no admin quando o pedido é pelo nome da categoria. Buscas específicas, como por fabricante de placa de vídeo, consultam a loja pelo termo.
+
 No sino do cabeçalho, cada notificação pode ser excluída da conta. O produto continua na lista de acompanhamento.
 
 As páginas públicas de produto, catálogo e guias entregam conteúdo no HTML inicial para busca na web. O sitemap aponta para `https://upgradezin.com.br`, configurável por `PUBLIC_ORIGIN`. Os guias públicos de compra e desempenho complementam o comparador interativo.

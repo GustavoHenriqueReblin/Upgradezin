@@ -1,4 +1,5 @@
-import { CHIPSETS, CPU_LINES, FORM_FACTORS, GPU_MAKER_QUERY, MEMORY_TYPES, RAM_CAPACITIES, SOCKETS, type CategoryId, type FormFactor, type Specs } from './types.ts';
+import { stripAccents } from './normalize.ts';
+import { CATEGORY_DEFS, CHIPSETS, CPU_LINES, FORM_FACTORS, GPU_MAKER_QUERY, MEMORY_TYPES, RAM_CAPACITIES, SOCKETS, type CategoryId, type FormFactor, type Specs } from './types.ts';
 
 /** Potências de fonte mais comuns no varejo (as do formulário de fonte). */
 export const PSU_POWERS = [450, 500, 550, 600, 650, 700, 750, 800, 850, 1000, 1200];
@@ -8,10 +9,29 @@ export const SSD_TERMS = { nvme: 'SSD NVMe', sata: 'SSD SATA' } as const;
 export const COOLER_TERMS = { air: 'Air Cooler', water: 'Water Cooler' } as const;
 export const CASE_TERMS = { 'mini-itx': 'Gabinete Mini ITX', matx: 'Gabinete Micro ATX', atx: 'Gabinete ATX', eatx: 'Gabinete E-ATX' } as const;
 /** Gabinete sem formato escolhido. */
-export const CASE_ANY = 'Gabinete';
+export const CASE_ANY = CATEGORY_DEFS.case.name;
 
 /** Termo genérico de placa de vídeo (mais de um fabricante na mesma busca). */
-export const GPU_ANY_QUERY = 'placa de video';
+export const GPU_ANY_QUERY = CATEGORY_DEFS.gpu.query;
+
+const categoryPlurals: Record<CategoryId, string> = {
+  motherboard: 'placas mae',
+  cpu: 'processadores',
+  ram: 'memorias ram',
+  gpu: 'placas de video',
+  psu: 'fontes',
+  ssd: 'ssds',
+  cooler: 'coolers',
+  case: 'gabinetes',
+};
+const foldCategoryTerm = (term: string) => stripAccents(term).toLowerCase().trim().replace(/[-\s]+/g, ' ');
+
+/** O nome da categoria sozinho pede a listagem da loja, inclusive quando veio do campo de texto. */
+export function isCategoryTerm(category: CategoryId, term: string): boolean {
+  const normalized = foldCategoryTerm(term);
+  const { name, query } = CATEGORY_DEFS[category];
+  return normalized === foldCategoryTerm(name) || normalized === query || normalized === categoryPlurals[category];
+}
 
 export interface SearchTerm {
   category: CategoryId;
@@ -19,9 +39,8 @@ export interface SearchTerm {
 }
 
 /**
- * Todos os termos que a tela de busca pode gerar (apps/web/src/searchPlan.ts). Não vão às lojas:
- * a busca mostra os anúncios do banco (lidos das páginas de categoria) que batem com eles pelas
- * specs (termMatches). Mudou o formulário, muda aqui.
+ * Termos que a tela de busca pode gerar (apps/web/src/searchPlan.ts). O banco filtra pelas specs
+ * (termMatches). Na busca ao vivo, os termos específicos também podem ir às lojas.
  */
 export function allSearchTerms(): SearchTerm[] {
   const out: SearchTerm[] = [];
@@ -67,6 +86,7 @@ export function isFormTerm(category: CategoryId, term: string): boolean {
  * que a busca do site escolhe, no banco, os anúncios de cada termo. Termo fora do formulário: false.
  */
 export function termMatches(category: CategoryId, term: string, specs: Specs): boolean {
+  if (isCategoryTerm(category, term)) return category !== 'gpu' || !!specs.gpuModel;
   const t = term.trim().toLowerCase();
   const isSocket = (SOCKETS as readonly string[]).some((s) => s.toLowerCase() === t);
   switch (category) {
@@ -80,7 +100,6 @@ export function termMatches(category: CategoryId, term: string, specs: Specs): b
       if (isSocket) return specs.socket?.toLowerCase() === t;
       return specs.cpuLine?.toLowerCase() === t;
     case 'gpu':
-      if (t === GPU_ANY_QUERY) return !!specs.gpuModel;
       return Object.entries(GPU_MAKER_QUERY).some(([maker, q]) => q.toLowerCase() === t && specs.gpuMaker === maker);
     case 'ram': {
       const m = t.match(/^(ddr\d) (\d+)gb$/);
@@ -91,7 +110,6 @@ export function termMatches(category: CategoryId, term: string, specs: Specs): b
     case 'cooler':
       return Object.entries(COOLER_TERMS).some(([type, q]) => q.toLowerCase() === t && specs.coolerType === type);
     case 'case':
-      if (t === CASE_ANY.toLowerCase()) return true;
       // "Gabinete ATX" = gabinetes onde uma placa ATX cabe (os que aceitam E-ATX também).
       return Object.entries(CASE_TERMS).some(
         ([ff, q]) => q.toLowerCase() === t && !!specs.caseFormFactor && FORM_FACTORS.indexOf(specs.caseFormFactor) >= FORM_FACTORS.indexOf(ff as FormFactor),

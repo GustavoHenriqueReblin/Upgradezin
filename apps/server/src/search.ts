@@ -1,12 +1,13 @@
-import { isFormTerm, isTextTerm, termMatches, type CategoryId, type Offer, type ProductPage, type SearchParams, type StoreId, type StoreStatusEvent } from '@upgradezin/shared';
+import { isCategoryTerm, isFormTerm, isTextTerm, termMatches, type CategoryId, type Offer, type ProductPage, type SearchParams, type StoreId, type StoreStatusEvent } from '@upgradezin/shared';
 import { config } from './config.ts';
 import { getDb } from './db/instance.ts';
 import { backoffInfo, BlockedError, SearchRedirectError, PageLimitError, pageLimitUntil, registerSuccess } from './pace.ts';
-import { collectText, partialOf, withBrowserSession } from './prices/collect.ts';
+import { canSweep, collectSearchCategory, collectText, partialOf, withBrowserSession } from './prices/collect.ts';
 import { applySheets } from './prices/offer-sheets.ts';
 import { matchingListings, titleMatches, withHistoryStats } from './prices/prices.ts';
 import { isLive } from './prices/routine.ts';
 import { sweepState } from './prices/sweep.ts';
+import { sweepPaths } from './stores.ts';
 
 export interface SearchHandlers {
   onStatus(e: StoreStatusEvent): void;
@@ -91,7 +92,7 @@ export function checkProductPrices(page: ProductPage, onActivity?: ProductCheckL
   return work;
 }
 
-/** Última tentativa por termo, inclusive quando a loja não retorna preços. */
+/** Última tentativa por termo ou categoria, inclusive quando a loja não retorna preços. */
 const searchedAt = new Map<string, number>();
 const textKey = (store: StoreId, category: CategoryId, text: string) => `${store}|${category}|${text.toLowerCase()}`;
 
@@ -104,8 +105,8 @@ function splitTerms(category: CategoryId, terms: string[], text = false) {
   const list = terms.map((t) => t.trim()).filter((t) => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
   const explicit = text ? terms.at(-1)?.trim().toLowerCase() : undefined;
   return {
-    form: list.filter((t) => isFormTerm(category, t)),
-    texts: list.filter((t) => t.toLowerCase() === explicit || !isFormTerm(category, t)),
+    form: list.filter((t) => isCategoryTerm(category, t) || isFormTerm(category, t)),
+    texts: list.filter((t) => !isCategoryTerm(category, t) && (t.toLowerCase() === explicit || !isFormTerm(category, t))),
   };
 }
 
@@ -130,21 +131,41 @@ async function runStores(p: SearchParams, h: SearchHandlers, signal: AbortSignal
       // Lista completa da loja (não os lotes de página): vai com o resumo do histórico de cada anúncio.
       // Com a ficha de cada produto (o que veio da busca ao vivo ainda não tinha).
       const sendList = (offers: Offer[]) => h.onOffers(store, withHistoryStats(db, applySheets(db, p.category, offers)));
-      const queries = [
-        ...texts.map((term) => ({ term, freeText: true })),
-        ...form.filter((term) => !texts.includes(term)).map((term) => ({ term, freeText: false })),
-      ];
-      const needsRefresh = ({ term, freeText }: (typeof queries)[number]) => {
-        if (!isLive(store)) return false;
+      const liveEnabled = !cacheOnly && isLive(store);
+      const categoryPaths = liveEnabled && canSweep(store) ? sweepPaths(store, p.category) : [];
+      const categoryKey = JSON.stringify([store, p.category, categoryPaths]);
+      const queries = liveEnabled ? [
+        ...texts.map((term) => ({ term, freeText: true, paths: undefined })),
+        ...form.filter((term) => !texts.includes(term)).map((term) => ({
+          term, freeText: false,
+          paths: isCategoryTerm(p.category, term) ? categoryPaths : undefined,
+        })),
+      ] : [];
+      const queryKey = ({ term, paths }: (typeof queries)[number]) =>
+        paths ? categoryKey : textKey(store, p.category, term);
+      const needsRefresh = (query: (typeof queries)[number]) => {
+        const { term, freeText, paths } = query;
+        if (paths?.length === 0) return false;
         const cutoff = Date.now() - priceMaxAgeMs;
-        if ((searchedAt.get(textKey(store, p.category, term)) ?? 0) >= cutoff) return false;
+        if ((searchedAt.get(queryKey(query)) ?? 0) >= cutoff) return false;
         const since = new Date(cutoff).toISOString();
         return !(freeText ? titleMatches(db, store, p.category, term, since) : matchingListings(db, store, p.category, [term], since)).length;
       };
       const live: Offer[] = [];
       const current = () => dedupe([...fromDb(store, p.category, form, texts), ...live]);
+      const refreshCategory = async () => {
+        if ((searchedAt.get(categoryKey) ?? 0) >= Date.now() - priceMaxAgeMs) return;
+        try {
+          for (const path of categoryPaths) {
+            await collectSearchCategory(store, p.category, path, background.signal);
+            sendList(current());
+          }
+        } finally {
+          searchedAt.set(categoryKey, Date.now());
+        }
+      };
 
-      if (cacheOnly || !queries.some(needsRefresh)) {
+      if (!queries.some(needsRefresh)) {
         const offers = current();
         sendList(offers);
         h.onStatus({ store, state: 'cached', count: offers.length, at: sweptAt(store, p.category) });
@@ -167,12 +188,16 @@ async function runStores(p: SearchParams, h: SearchHandlers, signal: AbortSignal
       try {
         for (const query of queries) {
           if (!needsRefresh(query)) continue;
-          const { term, freeText } = query;
+          const { term, freeText, paths } = query;
           pending = [];
           filterBatch = (offers) => {
             const enriched = applySheets(db, p.category, offers);
             return freeText ? enriched : enriched.filter((offer) => form.some((t) => termMatches(p.category, t, offer.specs)));
           };
+          if (paths) {
+            await refreshCategory();
+            continue;
+          }
           const before = current().length;
           // Sinal do servidor, não da conexão: sair da página não interrompe a consulta.
           const offers = await collectText(store, p.category, term, background.signal, {
@@ -183,11 +208,12 @@ async function runStores(p: SearchParams, h: SearchHandlers, signal: AbortSignal
               h.onStatus({ store, state: 'running', page, totalPages: total, count: before + pending.length });
             },
             onNeedsHuman: () => h.onStatus({ store, state: 'needs-human' }),
-          }).catch((err) => {
-            // A loja leva o texto para a página de uma categoria: o que ela tem, a rotina já lê.
-            if (err instanceof SearchRedirectError) return [];
-            throw err;
-          }).finally(() => searchedAt.set(textKey(store, p.category, term), Date.now()));
+          }).catch(async (err) => {
+            if (!(err instanceof SearchRedirectError)) throw err;
+            // Um filtro do formulário pode coincidir com uma subcategoria na loja, como Water Cooler.
+            if (!freeText && categoryPaths.length) await refreshCategory();
+            return [];
+          }).finally(() => searchedAt.set(queryKey(query), Date.now()));
           if (freeText) live.push(...offers);
           h.onStatus({ store, state: 'running', count: current().length });
         }

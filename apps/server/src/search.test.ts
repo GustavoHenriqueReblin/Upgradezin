@@ -6,9 +6,10 @@ import { getDb } from './db/instance.ts';
 import { BlockedError, clearBackoff, SearchRedirectError, useBackoffStorage } from './pace.ts';
 import { saveCollection } from './prices/prices.ts';
 import { setRoutineSettings, stopRoutine, useRoutineStorage } from './prices/routine.ts';
+import { sweepState } from './prices/sweep.ts';
 import { checkProductPrices, forgetTextSearches, runSearch, storedList } from './search.ts';
 import { productPage } from './prices/product-page.ts';
-import { useStoreStorage } from './stores.ts';
+import { saveStoreConfig, storeConfig, useStoreStorage } from './stores.ts';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -40,6 +41,64 @@ const run = async (terms: string[], text = false, category: CategoryId = 'psu') 
 
 describe('busca do site', () => {
   const olderThanOneMinute = () => new Date(Date.now() - 61_000).toISOString();
+
+  it.each([
+    ['psu', 'Fontes', '850W'],
+    ['motherboard', 'Placas-mãe', 'B650'],
+    ['cpu', 'Processadores', 'Ryzen 7'],
+    ['gpu', 'placa de video', 'AMD Radeon'],
+    ['ram', 'Memórias RAM', 'DDR5 32GB'],
+    ['ssd', 'SSDs', 'SSD NVMe'],
+    ['cooler', 'Coolers', 'Water Cooler'],
+    ['case', 'Gabinete', 'Gabinete ATX'],
+  ] satisfies [CategoryId, string, string][])('abre a página de %s para uma busca geral e usa o termo específico', async (category, general, term) => {
+    prepare({ s1: true, s3: true }, olderThanOneMinute());
+    const store = storeConfig('s1');
+    const path = '/hardware/placas';
+    expect(saveStoreConfig(getDb(), 's1', { ...store, colors: store.colors.join(','), sweep: { ...store.sweep, [category]: path } })).toHaveProperty('config');
+    const other = storeConfig('s3');
+    expect(saveStoreConfig(getDb(), 's3', { ...other, colors: other.colors.join(','), sweep: { ...other.sweep, [category]: '' } })).toHaveProperty('config');
+    const sku = `geral-${category}`;
+    const offer = { ...psu('s1', sku, 'Modelo de teste', 0), specs: category === 'gpu' ? { gpuMaker: 'nvidia', gpuModel: 'RTX 5060' } : {} } as Offer;
+    const page = vi.spyOn(s1, 'sweepPage').mockResolvedValue({ offers: [offer], inStock: 1, totalPages: 5 });
+    const missing = vi.spyOn(s3, 'sweepPage').mockResolvedValue({ offers: [], inStock: 0, totalPages: 1 });
+    const text = vi.spyOn(s1, 'search').mockResolvedValue([]);
+    const otherText = vi.spyOn(s3, 'search').mockResolvedValue([]);
+
+    const progress = sweepState(getDb(), 's1', category);
+    const result = await run([general], category !== 'gpu' && category !== 'case', category);
+    expect(page).toHaveBeenCalledWith(expect.objectContaining({ url: store.url + path, category, page: 1 }));
+    expect(result.lists.get('s1')).toEqual(expect.arrayContaining([expect.objectContaining({ storeSku: sku })]));
+    expect(storedList('s1', category, [general]).map((o) => o.storeSku)).toContain(sku);
+    expect(sweepState(getDb(), 's1', category)).toEqual(progress);
+    await run([general], true, category);
+    expect(page).toHaveBeenCalledOnce();
+    expect(missing).not.toHaveBeenCalled();
+    expect(text).not.toHaveBeenCalled();
+    expect(otherText).not.toHaveBeenCalled();
+
+    await run([term], false, category);
+    expect(text).toHaveBeenCalledWith(expect.objectContaining({ category, q: term }));
+    expect(otherText).toHaveBeenCalledWith(expect.objectContaining({ category, q: term }));
+    expect(page).toHaveBeenCalledOnce();
+  });
+
+  it('abre os caminhos configurados quando Water Cooler redireciona e mantém o filtro do tipo', async () => {
+    prepare({ s1: true, s3: false });
+    const store = storeConfig('s1');
+    expect(saveStoreConfig(getDb(), 's1', {
+      ...store, colors: store.colors.join(','), sweep: { ...store.sweep, cooler: '/coolers/ar /coolers/agua' },
+    })).toHaveProperty('config');
+    const makeCooler = (type: 'air' | 'water') => ({ ...psu('s1', type, 'Cooler de teste', 0), specs: { coolerType: type } }) as Offer;
+    const text = vi.spyOn(s1, 'search').mockRejectedValue(new SearchRedirectError('s1', '/outro-caminho'));
+    const page = vi.spyOn(s1, 'sweepPage')
+      .mockResolvedValueOnce({ offers: [makeCooler('air')], inStock: 1, totalPages: 1 })
+      .mockResolvedValueOnce({ offers: [makeCooler('water')], inStock: 1, totalPages: 1 });
+    const { lists } = await run(['Water Cooler'], false, 'cooler');
+    expect(text).toHaveBeenCalledWith(expect.objectContaining({ q: 'Water Cooler' }));
+    expect(page.mock.calls.map(([ctx]) => ctx.url)).toEqual([store.url + '/coolers/ar', store.url + '/coolers/agua']);
+    expect(lists.get('s1')?.map((o) => o.storeSku)).toEqual(['water']);
+  });
 
   it('reaproveita o preço recente do formulário e consulta só o banco na loja com busca ao vivo desligada', async () => {
     prepare({ s1: true, s3: false });

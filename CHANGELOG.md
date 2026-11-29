@@ -4,6 +4,8 @@ Mudanças de cada versão. Versões no formato `MAIOR.MENOR.CORREÇÃO`: enquant
 
 ## [Não lançado]
 
+- A busca ao vivo usa a página salva em Lojas quando o pedido é pelo nome de qualquer categoria. Termos específicos, como AMD Radeon, usam a busca da loja. Se um filtro do formulário redirecionar para uma listagem, o site consulta os caminhos salvos e aplica o filtro aos resultados.
+
 - O sino do cabeçalho permite excluir cada notificação e continuar acompanhando o preço do produto.
 
 - A página do produto mostra “Conferindo os preços nas lojas…” somente enquanto uma consulta à loja está em andamento.
