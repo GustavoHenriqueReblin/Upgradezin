@@ -6,7 +6,7 @@ import type { SearchContext, StoreAdapter } from '../adapters/types.ts';
 import { lastPageHtml, saveDebugHtml } from '../browser.ts';
 import { config } from '../config.ts';
 import { getDb } from '../db/instance.ts';
-import { BlockedError, PageLimitError, registerBlock, withStore } from '../pace.ts';
+import { BlockedError, PageLimitError, pageLimitUntil, registerBlock, withStore } from '../pace.ts';
 import { storeConfig, sweepPaths } from '../stores.ts';
 import { recordAttempt, type NewAttempt } from './attempts.ts';
 import { hasListing, saveCollection } from './prices.ts';
@@ -20,6 +20,7 @@ const ADAPTERS: Record<StoreId, StoreAdapter> = { s1, s2, s3 };
 const inflight = new Map<string, Promise<Offer[]>>();
 
 export interface CollectHooks {
+  onStart?: () => void;
   onPage?: SearchContext['onPage'];
   onNeedsHuman?: () => void;
   /** De onde veio a consulta (vai para o registro de consultas do admin). Padrão: busca do site. */
@@ -68,6 +69,12 @@ export function collectText(store: StoreId, category: CategoryId, text: string, 
   const running = inflight.get(key);
   if (running) return running;
   const job = withStore(store, signal, async () => {
+    if (hooks.onStart) {
+      signal.throwIfAborted();
+      const limit = pageLimitUntil(store);
+      if (limit) throw new PageLimitError(store, limit);
+      hooks.onStart();
+    }
     const pages: Offer[] = [];
     const t0 = Date.now();
     const base = { store, kind: 'term' as const, origin: hooks.origin ?? 'search', category, term: text };

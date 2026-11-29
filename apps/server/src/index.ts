@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { PassThrough } from 'node:stream';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { z } from 'zod';
@@ -387,8 +388,18 @@ app.post('/api/products/:key/refresh', async (req, reply) => {
   const page = key.length <= 200 ? productPage(db, key, ACTIVE_STORES) : undefined;
   if (!page) return reply.code(404).send({ error: 'not-found' });
   if (!forceLimiter.take(clientIp(req))) return reply.code(429).send({ error: 'too-many-requests' });
-  const checked = await checkProductPrices(page);
-  return { page: productPage(db, key, ACTIVE_STORES) ?? page, checked };
+  const result = (checked: number) => ({ page: productPage(db, key, ACTIVE_STORES) ?? page, checked });
+  if (req.headers.accept !== 'text/event-stream') return result(await checkProductPrices(page));
+
+  const stream = new PassThrough();
+  const event = (data: object) => `data: ${JSON.stringify(data)}\n\n`;
+  const writeActivity = (active: boolean) => {
+    if (!stream.destroyed) stream.write(event({ active }));
+  };
+  checkProductPrices(page, writeActivity)
+    .then((checked) => { if (!stream.destroyed) stream.end(event(result(checked))); })
+    .catch((error: Error) => stream.destroy(error));
+  return reply.type('text/event-stream').header('Cache-Control', 'no-store, no-transform').send(stream);
 });
 
 /**
@@ -486,7 +497,7 @@ app.get('/api/search/stream', async (req, reply) => {
     params,
     { onStatus: (e) => send('status', e), onOffers: (store, offers, partial) => send('offers', { store, offers, partial: !!partial }) },
     ac.signal,
-    force,
+    wantsForce && !force,
   );
   if (!res.writableEnded && !res.destroyed) {
     send('end', {});

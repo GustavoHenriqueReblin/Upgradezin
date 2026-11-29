@@ -82,8 +82,6 @@ const Env = z.object({
   RATE_LIMIT_PER_MIN: z.coerce.number().default(120),
   /** "Atualizar" (buscar o texto livre nas lojas de novo) por pessoa por hora; além disso, vale o que está no banco. */
   FORCE_PER_HOUR: z.coerce.number().default(10),
-  /** "Atualizar" não busca o texto de novo na loja se a última busca dele tem menos que isto (minutos). */
-  FORCE_MIN_AGE_MIN: z.coerce.number().default(10),
   /** Buscas com texto livre ("Não achou? Buscar nas lojas") por pessoa por hora; além disso, só os termos do formulário (banco). */
   TEXT_SEARCHES_PER_HOUR: z.coerce.number().default(20),
   /** Links de montagem novos por pessoa por hora. */
@@ -92,8 +90,6 @@ const Env = z.object({
   WATCHES_PER_IP: z.coerce.number().default(4),
   /** Buscas abertas ao mesmo tempo por pessoa. */
   SEARCHES_PER_IP: z.coerce.number().default(3),
-  /** O mesmo texto livre só vai de novo à mesma loja depois disto (minutos); antes, vale o banco. */
-  REVALIDATE_MIN: z.coerce.number().default(10),
   /** A busca do site mostra os anúncios do banco vistos há menos que isto (horas). */
   SEARCH_DB_MAX_AGE_H: z.coerce.number().default(72),
   /** Rotina de preços (docs/ARCHITECTURE.md §8.2): lê as páginas de categoria das lojas. Desligada: o banco só recebe o que a busca por texto trouxer. */

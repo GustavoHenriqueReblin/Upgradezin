@@ -43,7 +43,7 @@ As páginas públicas de produto, catálogo e guias entregam conteúdo no HTML i
 
 | Área | O que faz | Referência |
 |---|---|---|
-| Busca por categoria | Formulário por categoria (potência, soquete, chipset, memória, linha de processador, fabricante de placa de vídeo, capacidade etc.) com a contagem de produtos em estoque em cada opção; o resultado vem do banco, filtrado pelas specs da ficha | §7, §9 |
+| Busca por categoria | Formulário por categoria (potência, soquete, chipset, memória, linha de processador, fabricante de placa de vídeo, capacidade etc.) com a contagem de produtos em estoque em cada opção; mostra os preços do banco pelas specs da ficha e renova em segundo plano os termos sem preço recente nas lojas com Busca ao vivo ligada | §7, §9 |
 | Filtros do resultado | Calculados dos próprios resultados, com contagem; filtros genéricos para cada campo da ficha; ordenações por categoria (R$ por watt, por GB, por TB…) | §7 |
 | Produto | Página do produto (`/produto/<chave>`) com ofertas conferidas nas lojas com busca ao vivo, ficha completa, histórico de preço (30/90 dias/tudo) e selo "Menor preço em 30 dias" | §9 |
 | Comparador | Seleção de peças de várias categorias (até 5 por categoria), com tabelas separadas e rolagem horizontal, remover e limpar na página e link compartilhado só para ver. CPUs e GPUs têm índices de jogos e, com o PC atual informado, estimativas de ganho, equilíbrio e a coluna da peça atual | §14 |

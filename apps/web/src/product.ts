@@ -1,6 +1,40 @@
 import { effectiveCash, isOwnRetailOffer, MAX_BUILD_DRIVES, productPath, type Offer, type ProductGroup, type ProductPage } from '@upgradezin/shared';
 import { buildDrives, editDrive, type BuildItem, type SavedBuild } from './build.ts';
 
+type ProductPriceResult = { page: ProductPage; checked: number };
+
+export function completedProductPriceStatus({ checked, page }: ProductPriceResult): 'checked' | 'idle' {
+  return checked >= page.offers.length ? 'checked' : 'idle';
+}
+
+export async function refreshProductPrices(key: string, signal: AbortSignal, onActivity: (active: boolean) => void): Promise<ProductPriceResult> {
+  const response = await fetch(`/api/products/${encodeURIComponent(key)}/refresh`, {
+    method: 'POST', headers: { 'x-product-refresh': '1', accept: 'text/event-stream' }, cache: 'no-store', signal,
+  });
+  if (!response.ok) throw new Error(String(response.status));
+  if (!response.headers.get('content-type')?.startsWith('text/event-stream')) return response.json();
+  if (!response.body) throw new Error('Resposta sem conteúdo');
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error('Conferência interrompida');
+      const lines = (buffer + value).split('\n');
+      buffer = lines.pop()!;
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const message = JSON.parse(line.slice(6)) as ProductPriceResult | { active: boolean };
+        if ('active' in message) onActivity(message.active);
+        else return message;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /** Chave do produto no endereço (/produto/<chave>, codificada como em productPath). null: não é a página do produto. */
 export function productKeyFromUrl(path = location.pathname): string | null {
   const m = /^\/produto\/([^/]+)\/?$/.exec(path);

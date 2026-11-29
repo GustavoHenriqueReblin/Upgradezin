@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, ExternalLink, Plus, RefreshCw, Ticket, TrendingDown } from 'lucide-react';
 import { CATEGORY_DEFS, effectiveCash, sheetRows, type Offer, type ProductPage as ProductPageData } from '@upgradezin/shared';
 import { ago, brl } from '../format.ts';
-import { productBuildChoice, splitOffers } from '../product.ts';
+import { completedProductPriceStatus, productBuildChoice, refreshProductPrices, splitOffers } from '../product.ts';
 import { loadBuild, saveBuild, type SavedBuild } from '../build.ts';
 import { storeName } from '../stores.ts';
 import { PriceHistoryBody } from './PriceHistory.tsx';
@@ -16,36 +16,34 @@ import { CatalogHeader } from './CatalogHeader.tsx';
 
 /**
  * Página do produto: ofertas de cada loja, ficha técnica (todos os campos da categoria; o que a
- * ficha não tem aparece como "não informado") e histórico de preço. Só do banco.
+ * ficha não tem aparece como "não informado") e histórico de preço.
  */
 export function ProductPage({ productKey }: { productKey: string }) {
   const [page, setPage] = useState<ProductPageData | null>(null);
   const [error, setError] = useState<'not-found' | 'failed' | null>(null);
   const [build, setBuild] = useState(loadBuild);
-  const [checking, setChecking] = useState<'pending' | 'checked' | 'partial'>('pending');
+  const [checking, setChecking] = useState<'idle' | 'checking' | 'checked'>('idle');
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     setPage(null);
     setError(null);
-    setChecking('pending');
+    setChecking('idle');
     fetchProduct(productKey, signal)
       .then(async (p) => {
         if (signal.aborted) return;
         setPage(p);
         document.title = `${p.title} | Preço e ficha técnica · Upgradezin`;
         try {
-          const response = await fetch(`/api/products/${encodeURIComponent(productKey)}/refresh`, {
-            method: 'POST', headers: { 'x-product-refresh': '1' }, cache: 'no-store', signal,
+          const updated = await refreshProductPrices(productKey, signal, (active) => {
+            if (!signal.aborted) setChecking(active ? 'checking' : 'idle');
           });
-          if (!response.ok) throw new Error(String(response.status));
-          const updated = await response.json() as { page: ProductPageData; checked: number };
           if (signal.aborted) return;
           setPage(updated.page);
-          setChecking(updated.checked >= updated.page.offers.length ? 'checked' : 'partial');
+          setChecking(completedProductPriceStatus(updated));
         } catch {
-          if (!signal.aborted) setChecking('partial');
+          if (!signal.aborted) setChecking('idle');
         }
       })
       .catch((e: Error) => { if (!controller.signal.aborted) setError(e.message === 'not-found' ? 'not-found' : 'failed'); });
@@ -62,10 +60,11 @@ export function ProductPage({ productKey }: { productKey: string }) {
           <p className="py-16 text-center text-zinc-500">Carregando…</p>
         ) : (
           <>
-            <p role="status" className="text-sm text-zinc-500">
-              {checking === 'pending' ? 'Conferindo os preços nas lojas…' : checking === 'checked' ? 'Preços conferidos recentemente.'
-                : 'Algumas ofertas ficaram com o último preço registrado. Confira a data de cada uma.'}
-            </p>
+            {checking !== 'idle' && (
+              <p role="status" className="text-sm text-zinc-500">
+                {checking === 'checking' ? 'Conferindo os preços nas lojas…' : 'Preços conferidos recentemente.'}
+              </p>
+            )}
             <Content page={page} build={build} onBuildChange={(next) => {
               saveBuild(next);
               setBuild(next);

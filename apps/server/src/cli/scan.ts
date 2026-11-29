@@ -83,7 +83,6 @@ await runSearch(
     },
   },
   ac.signal,
-  true,
 );
 
 const groups = groupOffers(all.filter((o) => !o.marketplace && !o.openbox)).sort((a, b) => effectiveCash(a.best) - effectiveCash(b.best));

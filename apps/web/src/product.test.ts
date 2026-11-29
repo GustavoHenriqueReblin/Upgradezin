@@ -1,6 +1,34 @@
-import { describe, expect, it } from 'vitest';
-import { productPath, type Offer } from '@upgradezin/shared';
-import { productHref, productKeyFromUrl, splitOffers } from './product.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { productPath, type Offer, type ProductPage } from '@upgradezin/shared';
+import { completedProductPriceStatus, productHref, productKeyFromUrl, refreshProductPrices, splitOffers } from './product.ts';
+
+describe('conferência de preço', () => {
+  const result = { page: { key: 'psu:teste', category: 'psu', title: 'Fonte', values: {}, offers: [] } satisfies ProductPage, checked: 0 };
+  it('encerra a conferência parcial sem aviso e confirma quando todas as ofertas foram conferidas', () => {
+    const page = { ...result.page, offers: [{ store: 's1' }, { store: 's2' }] as Offer[] };
+    expect(completedProductPriceStatus({ page, checked: 1 })).toBe('idle');
+    expect(completedProductPriceStatus({ page, checked: 2 })).toBe('checked');
+  });
+  it.each([
+    { chunks: [], activity: [] },
+    { chunks: ['data: {"act', 'ive":true}\n\ndata: {"active":false}\n\n'], activity: [[true], [false]] },
+  ])('avisa a tela somente quando recebe atividade da consulta', async ({ chunks, activity }) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of [...chunks, `data: ${JSON.stringify(result)}\n\n`]) controller.enqueue(new TextEncoder().encode(chunk));
+        controller.close();
+      },
+    });
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }));
+    const onActivity = vi.fn();
+    try {
+      expect(await refreshProductPrices(result.page.key, new AbortController().signal, onActivity)).toEqual(result);
+      expect(onActivity.mock.calls).toEqual(activity);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+});
 
 describe('endereço da página do produto', () => {
   it('lê a chave codificada (ida e volta com productPath); outros endereços e código quebrado, nada', () => {
