@@ -103,6 +103,30 @@ describe('o site só lê as notificações do servidor', () => {
     await removeAlert(alert.key);
     expect(alertsState().alerts).toEqual([]);
   });
+
+  it('exclui só o aviso escolhido quando o servidor confirma e ignora uma leitura antiga', async () => {
+    const data = { alerts: [alert], notifications: [note(2), note(1)] };
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'DELETE' ? json(undefined, 500) : json(data));
+    vi.stubGlobal('fetch', fetch);
+    const { alertsState, loadAlerts, removeNotification } = await import('./alerts.ts');
+    await loadAlerts();
+    await expect(removeNotification(2)).rejects.toMatchObject({ kind: 'failed' });
+    expect(alertsState().notifications).toEqual(data.notifications);
+
+    let reply!: (response: Response) => void;
+    fetch.mockReturnValueOnce(new Promise<Response>((resolve) => { reply = resolve; }));
+    const pending = loadAlerts();
+    fetch.mockResolvedValueOnce(json(undefined, 204));
+    await removeNotification(2);
+    expect(fetch).toHaveBeenLastCalledWith('/api/account/notifications/2', expect.objectContaining({
+      method: 'DELETE', headers: { 'x-account': '1', 'x-account-id': 'u1' },
+    }));
+    expect(fetch.mock.lastCall?.[1]?.body).toBeUndefined();
+    reply(json(data));
+    await pending;
+    expect(alertsState()).toMatchObject({ alerts: [alert], notifications: [note(1)] });
+  });
 });
 
 describe('tela', () => {
@@ -134,6 +158,7 @@ describe('tela', () => {
     const { AlertList, AlertsShortcut } = await import('./components/PriceAlerts.tsx');
     const html = renderToStaticMarkup(createElement(AlertList, { state: { alerts: [alert], notifications: [note(2), note(1, true)], loaded: true }, onClose: () => {} }));
     expect(html).toContain(notificationText(note(2)));
+    expect(html.match(/aria-label="Excluir notificação de Placa RTX 5060"/g)).toHaveLength(2);
     expect(html.match(/bg-accent-500\/10/g)).toHaveLength(1);
     expect(html).toContain('Acompanhando (1 de 30)');
     expect(html).toContain(`Avisa quando chegar a ${brl(1800)}.`);

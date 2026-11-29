@@ -12,6 +12,7 @@ export const POLL_MS = 5 * 60_000;
 export interface AlertsState { alerts: PriceAlert[]; notifications: AlertNotification[]; loaded: boolean }
 const EMPTY: AlertsState = { alerts: [], notifications: [], loaded: false };
 let state = EMPTY;
+let notificationRevision = 0;
 const listeners = new Set<() => void>();
 
 export const alertsState = () => state;
@@ -34,10 +35,12 @@ export async function loadAlerts(): Promise<void> {
     if (state !== EMPTY) set(EMPTY);
     return;
   }
+  const revision = notificationRevision;
   const res = await fetch('/api/account/alerts', { cache: 'no-store', signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(String(res.status));
   const data = await res.json() as Pick<AlertsState, 'alerts' | 'notifications'>;
   if (accountStatus().user?.id !== user.id) return; // trocou de conta enquanto carregava
+  if (revision !== notificationRevision) return; // a resposta pode trazer um aviso que acabou de ser excluído
   set({ alerts: data.alerts, notifications: data.notifications, loaded: true });
   notifyNew(user.id, data.notifications);
 }
@@ -83,6 +86,14 @@ export async function removeAlert(key: string): Promise<void> {
   if (accountStatus().user?.id !== userId) return;
   set({ ...state, alerts: state.alerts.filter((a) => a.key !== key) });
   await loadAlerts().catch(() => {});
+}
+
+export async function removeNotification(id: number): Promise<void> {
+  const userId = accountStatus().user?.id;
+  await send('DELETE', `/api/account/notifications/${id}`);
+  if (accountStatus().user?.id !== userId) return;
+  notificationRevision++;
+  set({ ...state, notifications: state.notifications.filter((n) => n.id !== id) });
 }
 
 /** A pessoa viu as notificações (abriu o sino). */

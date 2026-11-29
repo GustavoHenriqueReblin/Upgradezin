@@ -39,6 +39,8 @@ O PC atual pode ser informado marcando Já tenho nas peças da montagem ou impor
 
 ### Implementadas
 
+No sino do cabeçalho, cada notificação pode ser excluída da conta. O produto continua na lista de acompanhamento.
+
 As páginas públicas de produto, catálogo e guias entregam conteúdo no HTML inicial para busca na web. O sitemap aponta para `https://upgradezin.com.br`, configurável por `PUBLIC_ORIGIN`. Os guias públicos de compra e desempenho complementam o comparador interativo.
 
 | Área | O que faz | Referência |

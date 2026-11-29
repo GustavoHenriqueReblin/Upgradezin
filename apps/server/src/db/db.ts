@@ -354,6 +354,26 @@ const MIGRATIONS: (string | Rebuild | ((db: Db) => void))[] = [
     const product = db.prepare("SELECT 1 FROM pragma_table_info('usage_events') WHERE name = 'product'").get();
     if (!product) db.exec('ALTER TABLE usage_events ADD COLUMN product TEXT');
   },
+  // 22: o navegador usa o ID para identificar avisos novos, inclusive após uma exclusão.
+  `
+  CREATE TABLE notifications_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    product_key TEXT NOT NULL,
+    category TEXT NOT NULL,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    price REAL,
+    reference REAL,
+    created_at INTEGER NOT NULL,
+    read_at INTEGER
+  );
+  INSERT INTO notifications_new (id, account_id, product_key, category, title, kind, price, reference, created_at, read_at)
+    SELECT id, account_id, product_key, category, title, kind, price, reference, created_at, read_at FROM notifications;
+  DROP TABLE notifications;
+  ALTER TABLE notifications_new RENAME TO notifications;
+  CREATE INDEX notifications_account ON notifications (account_id, id);
+  `,
 ];
 
 export type Db = DatabaseSync;

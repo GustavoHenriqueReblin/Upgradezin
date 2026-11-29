@@ -1,10 +1,11 @@
 import { trackActivity } from '../activity.ts';
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
-import { Bell, BellRing, LogIn, X } from 'lucide-react';
+import { Bell, BellRing, LogIn, Trash2, X } from 'lucide-react';
 import { ALERT_LIMIT, alertText, notificationText, productPath, type AlertKind, type CategoryId, type PriceAlert } from '@upgradezin/shared';
 import { accountStatus, guestAccountStatus, subscribeAccount } from '../account.ts';
 import {
-  AlertError, alertsState, askNotifications, loadAlerts, markNotificationsRead, noAlertsState, POLL_MS, removeAlert, saveAlert, subscribeAlerts, unreadCount,
+  AlertError, alertsState, askNotifications, loadAlerts, markNotificationsRead, noAlertsState, POLL_MS, removeAlert, removeNotification,
+  saveAlert, subscribeAlerts, unreadCount,
   type AlertErrorKind, type AlertsState,
 } from '../alerts.ts';
 import { formatBudget, parseBudget } from '../budget.ts';
@@ -234,6 +235,21 @@ export function AlertList({ state, onClose }: { state: AlertsState; onClose: () 
   const id = useId();
   const dialog = useOpenDialog(onClose);
   const [fresh] = useState(() => new Set(state.notifications.filter((n) => !n.read).map((n) => n.id)));
+  const [deleting, setDeleting] = useState(false);
+  const [notificationError, setNotificationError] = useState<string>();
+  const deleteNotification = async (notificationId: number) => {
+    setDeleting(true);
+    setNotificationError(undefined);
+    try {
+      await removeNotification(notificationId);
+    } catch (err) {
+      setNotificationError(err instanceof AlertError && err.kind === 'session'
+        ? 'A sessão mudou. Entre novamente para excluir a notificação.'
+        : 'Não deu para excluir a notificação. Tente de novo em instantes.');
+    } finally {
+      setDeleting(false);
+    }
+  };
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string>();
   const remove = async (key: string) => {
@@ -258,6 +274,7 @@ export function AlertList({ state, onClose }: { state: AlertsState; onClose: () 
         <h2 id={`${id}-title`} className="text-lg font-semibold">Notificações</h2>
         <CloseButton dialog={dialog.ref} />
       </div>
+      {notificationError && <p role="status" className="mb-2 text-sm text-red-600 dark:text-red-400">{notificationError}</p>}
       {notifications.length ? (
         <ul className={LIST}>
           {notifications.map((n) => (
@@ -268,6 +285,11 @@ export function AlertList({ state, onClose }: { state: AlertsState; onClose: () 
                 <p className="font-semibold text-emerald-700 dark:text-emerald-400">{notificationText(n)}</p>
                 <p className="text-xs text-zinc-500">{WHEN.format(n.at).replace(', ', ' às ')}</p>
               </div>
+              <button type="button" disabled={deleting} onClick={() => void deleteNotification(n.id)}
+                aria-label={`Excluir notificação de ${n.title}`} title="Excluir notificação" data-button-layout="compact"
+                className="shrink-0 rounded-md p-1 text-zinc-500 hover:bg-zinc-100 hover:text-red-600 disabled:opacity-50 dark:hover:bg-zinc-800">
+                <Trash2 aria-hidden="true" className="h-4 w-4" />
+              </button>
             </li>
           ))}
         </ul>

@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';
 import { ALERT_LIMIT, type Offer, type StoreId } from '@upgradezin/shared';
 import { checkPriceAlerts, NOTIFICATION_KEEP, registerAlertRoutes } from './alerts.ts';
 import { usageQuery, usageReport } from './admin/usage.ts';
-import { openDb, type Db } from './db/db.ts';
+import { migrate, openDb, type Db } from './db/db.ts';
 import { saveCollection } from './prices/prices.ts';
 
 const STORES: StoreId[] = ['s1', 's2'];
@@ -39,6 +40,20 @@ function setup() {
 }
 
 describe('alertas de preço no servidor', () => {
+  it('preserva o ID e a leitura dos avisos existentes ao migrar', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      migrate(db, 21);
+      db.exec("INSERT INTO accounts (id, google_sub, email, name) VALUES (1, 'sub', 'p@example.com', 'P')");
+      db.exec("INSERT INTO notifications VALUES (42, 1, 'gpu:1', 'gpu', 'Placa', 'target', 1750, 1800, 1000, 2000)");
+      const before = db.prepare('SELECT * FROM notifications').all();
+      expect(migrate(db)).toEqual([22]);
+      expect(db.prepare('SELECT * FROM notifications').all()).toEqual(before);
+    } finally {
+      db.close();
+    }
+  });
+
   it('a rotina confere depois da coleta e grava a notificação; o site só lê', async () => {
     const { db, app, me, other } = setup();
     try {
@@ -70,6 +85,26 @@ describe('alertas de preço no servidor', () => {
       expect((await app.inject({ method: 'POST', url: '/api/account/notifications/read', headers: me })).statusCode).toBe(204);
       expect((await read()).notifications[0].read).toBe(true);
       expect((await read(other)).notifications.every((n: { read: boolean }) => !n.read)).toBe(true);
+
+      const mineId = mine.notifications[0].id as number;
+      const otherNotes = (await read(other)).notifications;
+      const removeNote = (id: number | string, headers = me) =>
+        app.inject({ method: 'DELETE', url: `/api/account/notifications/${id}`, headers });
+      expect((await removeNote('1e2')).statusCode).toBe(400);
+      expect((await removeNote(mineId, other)).statusCode).toBe(204);
+      expect((await read()).notifications).toHaveLength(1);
+      expect((await removeNote(mineId)).statusCode).toBe(204);
+      expect((await removeNote(mineId)).statusCode).toBe(204);
+      expect((await read()).notifications).toEqual([]);
+      expect((await read()).alerts).toHaveLength(1);
+      expect((await read(other)).notifications).toEqual(otherNotes);
+
+      // Um aviso novo precisa de um ID maior, mesmo se o último aviso já foi excluído.
+      const newest = otherNotes[0].id as number;
+      expect((await removeNote(newest, other)).statusCode).toBe(204);
+      prices(db, 1700);
+      expect(checkPriceAlerts(db, STORES, { now: 3000 })).toBe(1);
+      expect((await read(other)).notifications[0].id).toBeGreaterThan(newest);
 
       // Produto sumiu do banco: o alerta fica como estava.
       db.exec('DELETE FROM listings');

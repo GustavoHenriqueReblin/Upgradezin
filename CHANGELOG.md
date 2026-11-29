@@ -4,6 +4,8 @@ Mudanças de cada versão. Versões no formato `MAIOR.MENOR.CORREÇÃO`: enquant
 
 ## [Não lançado]
 
+- O sino do cabeçalho permite excluir cada notificação e continuar acompanhando o preço do produto.
+
 - A página do produto mostra “Conferindo os preços nas lojas…” somente enquanto uma consulta à loja está em andamento.
 - A página do produto exibe a data de cada oferta sem um aviso geral sobre preços mantidos.
 

@@ -12,8 +12,8 @@ it('acrescenta o histórico a uma base da versão anterior e preserva as contas'
   try {
     migrate(db, 19);
     db.prepare("INSERT INTO accounts (google_sub, email, name) VALUES ('google-1', 'teste@example.com', 'Teste')").run();
-    expect(migrate(db)).toEqual([20, 21]);
-    expect(migrate(db)).toEqual([]);
+    expect(migrate(db, 21)).toEqual([20, 21]);
+    expect(migrate(db, 21)).toEqual([]);
     saveUsage(db, 1, { screen: 'home', action: 'view' });
     expect(usageReport(db, usageQuery.parse({})).recent).toMatchObject([{ person: 'teste@example.com' }]);
   } finally {
@@ -28,7 +28,7 @@ it('completa a migração 20 que não tinha a coluna de produto e mantém os eve
     db.exec('ALTER TABLE usage_events DROP COLUMN product');
     const now = Date.now();
     db.prepare("INSERT INTO usage_events (at, visitor, screen, action) VALUES (?, 'visitante', 'home', 'view')").run(now);
-    expect(migrate(db)).toEqual([21]);
+    expect(migrate(db, 21)).toEqual([21]);
     saveUsage(db, 'visitante', { screen: 'product', action: 'view' }, now);
     expect(usageReport(db, usageQuery.parse({}), now).recent).toMatchObject([{ screen: 'product' }, { screen: 'home' }]);
   } finally {

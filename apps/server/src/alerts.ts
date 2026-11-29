@@ -176,6 +176,16 @@ export function registerAlertRoutes(app: FastifyInstance, getDb: () => Db, store
     return reply.code(204).send();
   });
 
+  app.delete('/api/account/notifications/:id', async (req, reply) => {
+    const user = await account(true)(req, reply);
+    if (!user) return reply;
+    const { id } = req.params as { id: string };
+    const notificationId = Number(id);
+    if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(notificationId)) return reply.code(400).send({ error: 'invalid' });
+    getDb().prepare('DELETE FROM notifications WHERE account_id = ? AND id = ?').run(user.id, notificationId);
+    return reply.code(204).send();
+  });
+
   /** A pessoa abriu o sino: as notificações ficam lidas. */
   app.post('/api/account/notifications/read', async (req, reply) => {
     const user = await account(true)(req, reply);
