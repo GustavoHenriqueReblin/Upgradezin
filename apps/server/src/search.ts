@@ -32,7 +32,7 @@ export const stopBackgroundSearches = () => background.abort();
 
 type ProductCheckListener = (active: boolean) => void;
 const productChecks = new Map<string, { work: Promise<number>; active: Set<StoreId>; listeners: Set<ProductCheckListener> }>();
-const priceMaxAgeMs = 60_000;
+const priceMaxAgeMs = 5 * 60_000;
 const unconfirmedProductChecks = new Set<string>();
 
 /** Confere o produto pelo código do fabricante, com o mesmo leitor de preços da busca. */

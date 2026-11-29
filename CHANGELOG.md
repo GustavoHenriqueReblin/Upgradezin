@@ -11,9 +11,9 @@ Mudanças de cada versão. Versões no formato `MAIOR.MENOR.CORREÇÃO`: enquant
 - A página do produto mostra “Conferindo os preços nas lojas…” somente enquanto uma consulta à loja está em andamento.
 - A página do produto exibe a data de cada oferta sem um aviso geral sobre preços mantidos.
 
-- A busca por filtros também atualiza os preços nas lojas com Busca ao vivo ligada. Cada loja reaproveita por um minuto os preços e as consultas recentes de cada termo.
+- A busca ao vivo reaproveita por cinco minutos os preços e as tentativas recentes de cada termo ou categoria, por loja. A rotina de coleta segue sua própria agenda.
 
-- A página do produto reaproveita por um minuto o último preço visto em cada loja. Uma conferência sem preço confirmado também espera um minuto antes de ser repetida.
+- A página do produto reaproveita por cinco minutos o último preço visto em cada loja. Uma conferência sem preço confirmado também espera cinco minutos antes de ser repetida.
 
 - Ao abrir a página de um produto, o site mostra os preços guardados e confere em segundo plano as ofertas nas lojas com busca ao vivo habilitada. Mostra a data do último preço visto quando uma oferta fica sem confirmação.
 - Voltou a opção "Buscar nas lojas" nos resultados. Trocar o texto de busca envia só o novo texto, com os termos do formulário, e preserva as letras da consulta.

@@ -87,7 +87,7 @@ deploy/         serviços e scripts do servidor (fora do git)
 3. A **busca na web** pergunta à IA do Google o JSON da ficha dos produtos que as lojas não completaram (`sheet_web`); o admin completa à mão o resto (`sheet_manual`).
 4. O **site** lê do banco: cada oferta sai com a ficha juntada do produto (`applySheets` em `apps/server/src/prices/offer-sheets.ts`), e as specs da ficha valem no lugar das lidas do título.
 
-O formulário de busca consulta o banco. A busca por texto e a página individual do produto também consultam as lojas com busca ao vivo ligada no admin.
+O formulário, a busca por texto e a página do produto mostram os preços guardados. Nas lojas com Busca ao vivo ligada, essas telas reaproveitam por cinco minutos os preços e as tentativas recentes. A rotina de coleta segue os intervalos configurados no admin.
 
 ---
 
