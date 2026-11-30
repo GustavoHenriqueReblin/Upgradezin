@@ -301,6 +301,7 @@ export interface Tab {
    * site buscou para a página nova (lista paginada que troca sem recarregar). clicked: false, sem o link.
    */
   clickPage(href: string, opts?: { timeout?: number }): Promise<{ clicked: boolean; rsc: string | null; via?: 'click' | 'fetch' }>;
+  clickMore(page: number): Promise<{ html: string | null; url: string; title: string }>;
   title(): Promise<string>;
   currentUrl(): Promise<string>;
   content(): Promise<string>;
@@ -329,6 +330,7 @@ export async function openExtTab(store: StoreId): Promise<OpenedTab> {
       const timeout = opts?.timeout ?? 30_000;
       return call<{ clicked: boolean; rsc: string | null; via?: 'click' | 'fetch' }>(store, 'clickPage', { tabId, href, timeout }, timeout + 10_000);
     },
+    clickMore: (page) => call<{ html: string | null; url: string; title: string }>(store, 'clickMore', { tabId, page, timeout: 15_000 }, 25_000),
     title: async () => (await call<{ title: string }>(store, 'info', { tabId })).title,
     currentUrl: async () => (await call<{ url: string }>(store, 'info', { tabId })).url,
     content: async () => (await call<{ html: string }>(store, 'html', { tabId })).html,

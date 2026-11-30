@@ -25,7 +25,7 @@ function setup() {
 }
 
 describe('preços no banco', () => {
-  it('histórico: um ponto só quando preço, cupom, oferta ou estoque mudam', () => {
+  it('histórico: guarda a primeira leitura do dia e as mudanças de preço, cupom e estoque', () => {
     const { db } = setup();
     const save = (at: string, o: Offer) => saveCollection(db, { store: 's1', category: 'psu', offers: [o], at });
     save('2026-11-19T01:00:00.000Z', offer('1', 400));
@@ -33,11 +33,13 @@ describe('preços no banco', () => {
     save('2026-11-19T03:00:00.000Z', offer('1', 400, { coupon: { code: 'X', percent: 10 } }));
     save('2026-11-19T04:00:00.000Z', offer('1', 380, { coupon: { code: 'X', percent: 10 } }));
     save('2026-11-19T05:00:00.000Z', offer('1', 380, { coupon: { code: 'X', percent: 10 }, inStock: false }));
+    save('2026-11-20T04:00:00.000Z', offer('1', 380, { coupon: { code: 'X', percent: 10 }, inStock: false }));
     expect(priceHistory(db, 's1', '1')).toEqual([
       { at: '2026-11-19T01:00:00.000Z', priceCash: 400, effectiveCash: 400, inStock: true },
       { at: '2026-11-19T03:00:00.000Z', priceCash: 400, effectiveCash: 360, inStock: true },
       { at: '2026-11-19T04:00:00.000Z', priceCash: 380, effectiveCash: 342, inStock: true },
       { at: '2026-11-19T05:00:00.000Z', priceCash: 380, effectiveCash: 342, inStock: false },
+      { at: '2026-11-20T04:00:00.000Z', priceCash: 380, effectiveCash: 342, inStock: false },
     ]);
   });
 

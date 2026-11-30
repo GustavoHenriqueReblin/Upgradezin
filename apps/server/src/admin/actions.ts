@@ -6,7 +6,7 @@ import { attemptCounts, lastAttempt } from '../prices/attempts.ts';
 import { canReadSheet, canSweep, collectSweepPage, probeSweepPage, sheetOf, withBrowserSession } from '../prices/collect.ts';
 import { routineBusy, routineNextAt, routineSettings, setRoutineSettings } from '../prices/routine.ts';
 import { setSheetRoutine, sheetRoutineSettings } from '../prices/sheet-routine.ts';
-import { restartSweep, sweepState } from '../prices/sweep.ts';
+import { recordSweepIncomplete, restartSweep, sweepState } from '../prices/sweep.ts';
 import { ACTIVE_STORES, adminStores, sweepPaths } from '../stores.ts';
 
 /** Situação de cada loja agora: pausa, páginas da hora, intervalo, última coleta boa e último bloqueio. */
@@ -189,7 +189,8 @@ export function fullSweep(db: Db, store: StoreId, now = Date.now()): CollectNowR
           registerSuccess(store);
           if (r.roundDone) {
             current = null;
-            console.info(`[admin ${store}] varredura completa, ${category}: volta completa${r.outOfStock ? `, ${r.outOfStock} sem estoque agora` : ''}`);
+            const result = r.incomplete ? 'volta incompleta' : 'volta completa';
+            console.info(`[admin ${store}] varredura completa, ${category}: ${result}${r.outOfStock ? `, ${r.outOfStock} sem estoque agora` : ''}`);
             break;
           }
         }
@@ -197,6 +198,10 @@ export function fullSweep(db: Db, store: StoreId, now = Date.now()): CollectNowR
         // Parada, bloqueio ou limite da hora: para a loja inteira; erro numa categoria: segue para a próxima.
         if (signal.aborted || err instanceof BlockedError || err instanceof PageLimitError) throw err;
         console.warn(`[admin ${store}] varredura completa, ${category}:`, err instanceof Error ? err.message : err);
+      }
+      if (current) {
+        recordSweepIncomplete(db, store, current, new Date().toISOString());
+        current = null;
       }
     }
   })
@@ -209,7 +214,7 @@ export function fullSweep(db: Db, store: StoreId, now = Date.now()): CollectNowR
       stoppers.delete(store);
       // Categoria interrompida no meio: volta ao normal (senão a rotina continuaria a volta completa,
       // lendo os esgotados); recomeça do começo na próxima vez.
-      if (current) restartSweep(db, store, current);
+      if (current) recordSweepIncomplete(db, store, current, new Date().toISOString());
       // Servidor desligando: a marca fica no banco e as rotinas voltam ao subir (resumeRoutines no index).
       if (!fullSweeps.size && !jobs.signal.aborted) resumeRoutines(db);
     });

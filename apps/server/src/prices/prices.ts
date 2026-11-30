@@ -1,4 +1,4 @@
-import { effectiveCash, stripAccents, termMatches, type CategoryId, type ListingHistory, type Offer, type PricePoint, type StoreId } from '@upgradezin/shared';
+import { effectiveCash, priceHistoryDay, stripAccents, termMatches, type CategoryId, type ListingHistory, type Offer, type PricePoint, type StoreId } from '@upgradezin/shared';
 import type { Db } from '../db/db.ts';
 import { emitCollected } from './events.ts';
 import { applySheets } from './offer-sheets.ts';
@@ -10,6 +10,7 @@ import { NOT_BROKEN } from './page-errors.ts';
  */
 
 interface LastPoint {
+  at: string;
   price_cash: number;
   price_card: number | null;
   coupon: string | null;
@@ -18,8 +19,7 @@ interface LastPoint {
 }
 
 /**
- * Grava ofertas lidas numa loja: o anúncio (a última oferta vista) e um ponto de histórico quando
- * preço, cupom, oferta ou estoque mudam.
+ * Grava o primeiro preço visto no dia e qualquer mudança de preço, cupom, oferta ou estoque.
  */
 export function saveCollection(db: Db, run: { store: StoreId; category: CategoryId; offers: Offer[]; at: string }): void {
   const { store, category, offers, at } = run;
@@ -31,12 +31,14 @@ export function saveCollection(db: Db, run: { store: StoreId; category: Category
     UPDATE listings SET category = ?, title = ?, url = ?, model_key = ?, ean = ?, mpn = ?, offer = ?, last_seen_at = ?
     WHERE id = ?`);
   const lastPoint = db.prepare(
-    'SELECT price_cash, price_card, coupon, promo, in_stock FROM price_points WHERE listing_id = ? ORDER BY at DESC LIMIT 1',
+    'SELECT at, price_cash, price_card, coupon, promo, in_stock FROM price_points WHERE listing_id = ? ORDER BY at DESC LIMIT 1',
   );
   const insPoint = db.prepare(`
     INSERT OR REPLACE INTO price_points (listing_id, at, price_cash, price_card, effective_cash, coupon, promo, in_stock)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
 
+  // Os dias do histórico seguem o horário de Brasília.
+  const day = priceHistoryDay(at);
   db.exec('BEGIN');
   try {
     for (const o of offers) {
@@ -50,6 +52,7 @@ export function saveCollection(db: Db, run: { store: StoreId; category: Category
       }
 
       const point: LastPoint = {
+        at,
         price_cash: o.priceCash,
         price_card: o.priceCard ?? null,
         coupon: o.coupon ? JSON.stringify(o.coupon) : null,
@@ -59,6 +62,7 @@ export function saveCollection(db: Db, run: { store: StoreId; category: Category
       const prev = lastPoint.get(id) as LastPoint | undefined;
       const changed =
         !prev ||
+        priceHistoryDay(prev.at) !== day ||
         prev.price_cash !== point.price_cash ||
         prev.price_card !== point.price_card ||
         prev.coupon !== point.coupon ||

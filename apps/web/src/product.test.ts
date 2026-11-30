@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { productPath, type Offer, type ProductPage } from '@upgradezin/shared';
-import { completedProductPriceStatus, productHref, productKeyFromUrl, refreshProductPrices, splitOffers } from './product.ts';
+import { completedProductPriceStatus, productHeading, productHref, productKeyFromUrl, refreshProductPrices, splitOffers } from './product.ts';
+import { ProductContent } from './components/ProductPage.tsx';
+import { ProductDetail } from './admin/ProductsPanel.tsx';
 
 describe('conferência de preço', () => {
   const result = { page: { key: 'psu:teste', category: 'psu', title: 'Fonte', values: {}, offers: [] } satisfies ProductPage, checked: 0 };
@@ -55,8 +59,8 @@ describe('ofertas da página do produto', () => {
     ];
     const s = splitOffers(offers);
     expect(s.main.map((x) => x.storeSku)).toEqual(['novo', 'esgotado']);
-    // A do melhor preço já está em cima: a lista mostra só as outras.
-    expect(s.rest.map((x) => x.storeSku)).toEqual(['esgotado']);
+    expect(s.available.map((x) => x.storeSku)).toEqual(['novo']);
+    expect(s.soldOut.map((x) => x.storeSku)).toEqual(['esgotado']);
     expect(s.others.map((x) => x.storeSku)).toEqual(['aberto', 'parceiro', 'parceiro-2']);
     expect(s.best?.storeSku).toBe('novo');
     expect(s.othersInStock).toBe(2);
@@ -66,11 +70,50 @@ describe('ofertas da página do produto', () => {
   it('sem oferta da própria loja em estoque: sem melhor preço; sem nenhuma da própria loja, o histórico usa as outras', () => {
     const none = splitOffers([o('s3', 'esgotado', 100, { inStock: false }), o('s1', 'p', 90, { marketplace: true })]);
     expect(none.best).toBeUndefined();
-    expect(none.rest.map((x) => x.storeSku)).toEqual(['esgotado']);
+    expect(none.available).toEqual([]);
+    expect(none.soldOut.map((x) => x.storeSku)).toEqual(['esgotado']);
     const only = splitOffers([o('s1', 'p', 90, { marketplace: true })]);
     expect(only.main).toEqual([]);
     expect(only.history.map((x) => x.storeSku)).toEqual(['p']);
   });
+});
+
+it('mostra o modelo do processador, compara as ofertas em estoque e recolhe as demais acima da ficha', () => {
+  const title = 'Processador AMD Ryzen 5 5500 3.6GHz, 6-Cores 12-Threads, AM4, Sem Vídeo Integrado';
+  const best = {
+    store: 's2', storeSku: '1', title, priceCash: 499.99, priceCard: 588.22, inStock: true, openbox: false, marketplace: false,
+    url: 'https://s2.example/1', collectedAt: new Date().toISOString(), specs: { socket: 'AM4', cores: 6, threads: 12, igpu: false },
+  } as Offer;
+  const page: ProductPage = {
+    key: 'cpu:5500', category: 'cpu', title, values: {}, image: '/cpu.png',
+    offers: [
+      best,
+      { ...best, store: 's1', storeSku: '2', url: 'https://s1.example/2', priceCash: 599.99 },
+      { ...best, storeSku: '3', url: 'https://s2.example/3', inStock: false },
+      { ...best, storeSku: '4', url: 'https://s2.example/4', openbox: true, priceCash: 399.99 },
+    ],
+  };
+  expect(productHeading(page, best)).toEqual({
+    title: 'AMD Ryzen 5 5500', highlights: ['AM4', '6 núcleos / 12 threads', 'Sem vídeo integrado'],
+  });
+  const html = renderToStaticMarkup(createElement(ProductContent, { page, build: {}, onBuildChange: () => {} }));
+  expect(html).toContain('Comparar preços');
+  expect(html).toMatch(/<div class="flex flex-wrap items-center gap-2 lg:col-start-1 lg:row-start-2"><button[^>]*>[\s\S]*?Adicionar à montagem/);
+  expect(html.match(/href="https:\/\/s2\.example\/1"/g)).toHaveLength(2); // Bloco de compra e primeira linha da comparação.
+  expect(html).toMatch(/\+R\$\s100,00 à vista/);
+  expect(html).toMatch(/<details[^>]*>[\s\S]*?Ofertas esgotadas/);
+  expect(html).toMatch(/<details[^>]*>[\s\S]*?Produto aberto e outros vendedores/);
+  expect(html.indexOf('Comparar preços')).toBeLessThan(html.indexOf('Ficha técnica'));
+});
+
+it('abre a página pública pelo ID do produto no anúncio expandido do admin', () => {
+  const html = renderToStaticMarkup(createElement(ProductDetail, {
+    p: { store: 's3', sku: '24330', productId: 'ram:KF556C36BBE8', title: 'Kingston Fury Beast', url: 'https://s3.example/24330',
+      category: 'ram', price: 100, inStock: true, specs: {}, firstSeenAt: '2026-11-19T00:00:00Z', lastSeenAt: '2026-11-29T00:00:00Z' },
+    names: new Map(),
+  }));
+  expect(html).toMatch(/href="\/produto\/ram%3AKF556C36BBE8"[^>]*>Ver página do produto/);
+  expect(html).toContain('href="https://s3.example/24330"');
 });
 
 describe('card → página do produto', () => {

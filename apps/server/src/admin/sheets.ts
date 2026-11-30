@@ -37,12 +37,13 @@ export function sheetStoreStatus(db: Db, stores: { id: StoreId; name: string; ca
 export function listSheetProducts(db: Db, f: SheetProductFilter, now = Date.now()): SheetProductPage {
   const { page, pageSize, offset } = pageOf(f);
   const q = f.q?.trim().toLowerCase();
+  const productId = f.productId?.trim().toLowerCase();
   // "Só a web completa": incompleta com a página de todas as lojas já lida (como na cobertura); "precisa de você": e a web já perguntada.
   const inState = (p: SheetProduct) =>
     !f.state || (f.state === 'exhausted' ? p.state === 'incomplete' && p.listings.every((l) => l.read) : f.state === 'manual' ? p.needsHuman : p.state === f.state);
   // Sem categoria: todas (as ligadas), uma depois da outra.
   const all = (f.category ? [f.category] : ENABLED_CATEGORIES).flatMap((c) => catalogProducts(db, c, since(now))).filter(
-    (p) => inState(p) && p.listings.some((l) =>
+    (p) => (!productId || p.key.toLowerCase() === productId) && inState(p) && p.listings.some((l) =>
       (f.inStock === undefined || l.inStock === f.inStock) &&
       (f.ownRetail === undefined || l.ownRetail === f.ownRetail) &&
       (!q || l.title.toLowerCase().includes(q) || l.sku.toLowerCase().includes(q)),

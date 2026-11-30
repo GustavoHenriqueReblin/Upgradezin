@@ -9,7 +9,7 @@ import type { StoreAdapter } from './types.ts';
  * Loja S3: HTML renderizado no servidor. Na busca, até 300 resultados numa página, e cada card tem
  * atributos data-tss-* (preço PIX, marca, estoque). Na página de categoria, os cards não têm esses
  * atributos (preço, estoque e nome vêm do próprio card, a marca do título), os em estoque vêm
- * primeiro e o resto da lista chega pelo "ver mais" (JSON, ver s3MoreUrl).
+ * primeiro e o resto da lista chega pelo botão "Ver mais".
  * Lida no Chrome da loja como as outras (loadPage).
  */
 
@@ -77,7 +77,7 @@ export function parseS3ListCards(html: string): S3Card[] {
       return {
         id: href.match(/\/produto\/(\d+)/)?.[1] ?? '',
         brand: brandFromTitle(title) ?? '',
-        price: price && !soldOut ? String(price) : '',
+        price: price ? String(price) : '',
         stock: price && !soldOut ? '1' : '0',
         title,
         href,
@@ -182,12 +182,16 @@ export const s3: StoreAdapter = {
    * Página da categoria: a 1ª é a própria página (~150 cards); as seguintes, o "ver mais" (JSON).
    * Os em estoque vêm primeiro.
    */
-  async sweepPage({ category, url, page, signal }) {
+  async sweepPage({ category, url, page, signal, fresh }) {
     takePage('s3');
     let cardsHtml: string;
     let more: boolean;
     if (page === 1) {
-      const { html } = await loadPage('s3', url, { signal, waitFor: '.product-item' });
+      const { html } = await loadPage('s3', url, { signal, waitFor: '.product-item', keepTab: !fresh });
+      cardsHtml = html;
+      more = hasMore(html);
+    } else if (!fresh) {
+      const { html } = await loadPage('s3', url, { signal, keepTab: true, morePage: page });
       cardsHtml = html;
       more = hasMore(html);
     } else {

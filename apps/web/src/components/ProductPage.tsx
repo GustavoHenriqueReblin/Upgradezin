@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, ExternalLink, Plus, RefreshCw, Ticket, TrendingDown } from 'lucide-react';
 import { CATEGORY_DEFS, effectiveCash, sheetRows, type Offer, type ProductPage as ProductPageData } from '@upgradezin/shared';
 import { ago, brl } from '../format.ts';
-import { completedProductPriceStatus, productBuildChoice, refreshProductPrices, splitOffers } from '../product.ts';
+import { completedProductPriceStatus, productBuildChoice, productHeading, refreshProductPrices, splitOffers } from '../product.ts';
 import { loadBuild, saveBuild, type SavedBuild } from '../build.ts';
 import { storeName } from '../stores.ts';
 import { PriceHistoryBody } from './PriceHistory.tsx';
@@ -65,7 +65,7 @@ export function ProductPage({ productKey }: { productKey: string }) {
                 {checking === 'checking' ? 'Conferindo os preços nas lojas…' : 'Preços conferidos recentemente.'}
               </p>
             )}
-            <Content page={page} build={build} onBuildChange={(next) => {
+            <ProductContent page={page} build={build} onBuildChange={(next) => {
               saveBuild(next);
               setBuild(next);
             }} />
@@ -78,11 +78,12 @@ export function ProductPage({ productKey }: { productKey: string }) {
 
 const offerKey = (o: Offer) => `${o.store}-${o.storeSku}`;
 
-function Content({ page, build, onBuildChange }: { page: ProductPageData; build: SavedBuild; onBuildChange: (next: SavedBuild) => void }) {
+export function ProductContent({ page, build, onBuildChange }: { page: ProductPageData; build: SavedBuild; onBuildChange: (next: SavedBuild) => void }) {
   useActivityView({ screen: 'product', category: page.category, product: page.key });
   // Padrão da busca: só o novo vendido pela própria loja; produto aberto e outros vendedores atrás do botão.
-  const { rest, others, best, othersInStock, history } = useMemo(() => splitOffers(page.offers), [page.offers]);
-  const [showOthers, setShowOthers] = useState(false);
+  const { main, available, soldOut, others, best, othersInStock, history } = useMemo(() => splitOffers(page.offers), [page.offers]);
+  const modelOffer = best ?? main[0] ?? others[0];
+  const { title, highlights } = productHeading(page, modelOffer);
   const rows = sheetRows(page.category, page.values);
   const price = best ? effectiveCash(best) : 0;
   const low = best ? lowBadge(best, price) : null;
@@ -109,76 +110,67 @@ function Content({ page, build, onBuildChange }: { page: ProductPageData; build:
   );
   return (
     <>
-      <section className="flex flex-col gap-4 rounded-xl border border-zinc-200 bg-white p-4 sm:flex-row dark:border-zinc-800 dark:bg-zinc-900">
-        <div className="flex h-40 w-full shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white sm:w-40">
-          {page.image ? <img src={page.image} alt="" className="max-h-full max-w-full object-contain" /> : null}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-xs font-semibold text-zinc-500">{CATEGORY_DEFS[page.category].name}</div>
-          <h1 className="mt-1 text-lg font-semibold leading-snug sm:text-xl">{page.title}</h1>
-          {best ? (
-            <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  À vista{price < best.priceCash ? ' com Cupom' : ''} · {storeName(best.store)}
-                </div>
-                <div className="text-3xl font-bold tabular-nums">{brl(price)}</div>
-                <p className="text-xs text-zinc-500">Preço visto {ago(best.collectedAt)}</p>
-                {low && (
-                  <div className="mt-0.5 flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                    <TrendingDown className="h-3.5 w-3.5 shrink-0" /> {low}
-                  </div>
-                )}
-                {(price < best.priceCash || best.coupon) && <CouponLine offer={best} />}
-                {best.promo && <PromoLine promo={best.promo} />}
-                {best.priceCard && best.priceCard > best.priceCash + 1 && <div className="text-xs text-zinc-400">{brl(best.priceCard)} no cartão</div>}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href={best.url}
-                  onClick={() => trackActivity({ screen: 'product', action: 'offer', category: page.category, store: best.store, product: page.key })}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="button-link flex items-center gap-1.5 rounded-lg accent-control px-4 font-medium"
-                >
-                  Ver na loja <ExternalLink className="h-4 w-4" />
-                </a>
-                {actions}
-              </div>
-            </div>
-          ) : (
-            <div className="mt-3 text-sm">
-              <div className="font-medium text-red-500">Sem estoque nas lojas agora</div>
-              {othersInStock > 0 && (
-                <div className="text-zinc-500">
-                  {othersInStock === 1 ? 'Há 1 oferta' : `Há ${othersInStock} ofertas`} de produto aberto ou de outros vendedores abaixo.
-                </div>
-              )}
-              <div className="mt-2 flex flex-wrap gap-2">
-                {actions}
-              </div>
+      <section className="grid items-start gap-4 rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_17rem] lg:gap-x-6 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className={page.image ? 'grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-4 sm:grid-cols-[8rem_minmax(0,1fr)]' : 'min-w-0'}>
+          {page.image && (
+            <div className="flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-white p-2">
+              <img src={page.image} alt="" className="max-h-full max-w-full object-contain" />
             </div>
           )}
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-zinc-500">
+              {CATEGORY_DEFS[page.category].name}{modelOffer?.mpn && ` · ${modelOffer.mpn}`}
+            </p>
+            <h1 title={title === page.title ? undefined : page.title} className="mt-1.5 break-words text-xl font-semibold leading-tight sm:text-3xl">{title}</h1>
+            {highlights.length > 0 && <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{highlights.join(' · ')}</p>}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4 lg:col-start-2 lg:row-span-2 lg:row-start-1 dark:border-zinc-800 dark:bg-zinc-950/60">
+          {best ? (
+            <>
+              <div className="flex items-center gap-2 text-sm font-medium">
+                <StoreDot store={best.store} /> {storeName(best.store)}
+              </div>
+              <p className="mt-2 text-3xl font-bold leading-none tabular-nums">{brl(price)}</p>
+              <p className="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">À vista{price < best.priceCash ? ' com cupom' : ''}</p>
+              {best.priceCard && best.priceCard > best.priceCash + 1 && <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">{brl(best.priceCard)} no cartão</p>}
+              <p className="mt-2 text-xs text-zinc-500">Preço visto {ago(best.collectedAt)}</p>
+              {low && (
+                <p className="mt-1 flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                  <TrendingDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> {low}
+                </p>
+              )}
+              {best.coupon && <CouponLine offer={best} />}
+              {best.promo && <PromoLine promo={best.promo} />}
+              <a
+                href={best.url}
+                onClick={() => trackActivity({ screen: 'product', action: 'offer', category: page.category, store: best.store, product: page.key })}
+                target="_blank"
+                rel="noreferrer"
+                className="button-link mt-3 flex w-full items-center justify-center gap-2 rounded-lg accent-control px-4 font-semibold"
+              >
+                Ver na loja <ExternalLink aria-hidden="true" className="h-4 w-4" />
+              </a>
+            </>
+          ) : (
+            <div className="text-sm">
+              <p className="font-medium">Sem estoque nas lojas agora</p>
+              {othersInStock > 0 && <p className="mt-1 text-zinc-500">Há ofertas de produto aberto ou de outros vendedores abaixo.</p>}
+            </div>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 lg:col-start-1 lg:row-start-2">
+          {actions}
         </div>
       </section>
 
-      {(rest.length > 0 || others.length > 0) && (
-        <section className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-          <h2 className="border-b border-zinc-100 px-4 py-3 font-semibold dark:border-zinc-800">{best ? 'Outras ofertas' : 'Onde comprar'}</h2>
-          {rest.length > 0 && <OfferList offers={rest} />}
-          {others.length > 0 && (
-            <div className={rest.length ? 'border-t border-zinc-100 dark:border-zinc-800' : ''}>
-              <button
-                type="button"
-                onClick={() => setShowOthers((v) => !v)}
-                className="flex w-full items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-zinc-600 hover:text-accent-600 dark:text-zinc-300 dark:hover:text-accent-400"
-              >
-                <ChevronDown className={`h-4 w-4 transition-transform ${showOthers ? 'rotate-180' : ''}`} />
-                {showOthers ? 'Esconder' : 'Ver também'} produto aberto e outros vendedores ({others.length})
-              </button>
-              {showOthers && <OfferList offers={others} />}
-            </div>
-          )}
+      {(main.length > 0 || others.length > 0) && (
+        <section className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+          <h2 className="border-b border-zinc-100 px-4 py-3 font-semibold dark:border-zinc-800">Comparar preços</h2>
+          {available.length > 0 && <OfferList offers={available} best={best} />}
+          {soldOut.length > 0 && <OfferDetails label="Ofertas esgotadas" offers={soldOut} />}
+          {others.length > 0 && <OfferDetails label="Produto aberto e outros vendedores" offers={others} />}
         </section>
       )}
 
@@ -206,47 +198,70 @@ function Content({ page, build, onBuildChange }: { page: ProductPageData; build:
   );
 }
 
-/** Linhas de oferta: a linha toda leva à loja (como no card da busca); o botão e o melhor preço ficam só em cima. */
-function OfferList({ offers }: { offers: Offer[] }) {
+function OfferDetails({ label, offers }: { label: string; offers: Offer[] }) {
+  return (
+    <details className="group border-t border-zinc-100 dark:border-zinc-800">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-sm font-medium text-zinc-600 hover:text-accent-600 dark:text-zinc-300 dark:hover:text-accent-400">
+        <ChevronDown aria-hidden="true" className="h-4 w-4 -rotate-90 transition-transform group-open:rotate-0" /> {label} ({offers.length})
+      </summary>
+      <OfferList offers={offers} />
+    </details>
+  );
+}
+
+function OfferList({ offers, best }: { offers: Offer[]; best?: Offer }) {
   return (
     <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
-      {offers.map((o) => (
-        <li key={offerKey(o)}>
-          <a
-            href={o.url}
-            onClick={() => trackActivity({ screen: 'product', action: 'offer', store: o.store, product: o.productKey })}
-            target="_blank"
-            rel="noreferrer"
-            className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/60 ${o.inStock ? '' : 'opacity-60'}`}
-          >
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <StoreDot store={o.store} />
-              <span className="font-medium">{storeName(o.store)}</span>
-              {o.marketplace && (
-                <span className="truncate text-xs text-amber-600" title={o.seller}>
-                  · {o.seller}
-                </span>
+      {offers.map((o) => {
+        const cash = effectiveCash(o);
+        const delta = best && o !== best && o.inStock ? Math.round((cash - effectiveCash(best)) * 100) / 100 : 0;
+        const store = storeName(o.store);
+        return (
+          <li key={offerKey(o)}>
+            <a
+              href={o.url}
+              onClick={() => trackActivity({ screen: 'product', action: 'offer', store: o.store, product: o.productKey })}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Ver oferta de ${brl(cash)} em ${store}`}
+              className={`grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-2 px-4 py-2.5 hover:bg-zinc-50 sm:grid-cols-[minmax(0,1fr)_8rem_8rem_auto] sm:gap-x-4 dark:hover:bg-zinc-800/60 ${o === best ? 'bg-emerald-50/70 dark:bg-emerald-500/5' : ''}`}
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <StoreDot store={o.store} />
+                  <span className="text-sm font-semibold">{store}</span>
+                  {o === best && <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">Melhor preço</span>}
+                  {o.marketplace && <span className="truncate text-xs text-amber-700 dark:text-amber-400" title={o.seller}>{o.seller || 'Vendedor parceiro'}</span>}
+                  {o.openbox && <span className="text-xs text-amber-700 dark:text-amber-400">Produto aberto</span>}
+                  {!o.inStock && <span className="text-xs text-zinc-500">Esgotado</span>}
+                </div>
+                <p className="mt-0.5 text-xs text-zinc-500">Preço visto {ago(o.collectedAt)}</p>
+              </div>
+              <div className="text-right text-xs tabular-nums">
+                <div className="flex items-center justify-end gap-1 text-sm font-semibold">
+                  {cash < o.priceCash && <Ticket className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-label="Com cupom" />}
+                  {brl(cash)}
+                </div>
+                <div className="whitespace-nowrap text-zinc-500">{delta > 0 ? `+${brl(delta)} à vista` : 'À vista'}</div>
+                {o.priceCard && <div className="mt-0.5 whitespace-nowrap text-zinc-500 sm:hidden">{brl(o.priceCard)} no cartão</div>}
+              </div>
+              <div className="hidden text-right text-xs tabular-nums text-zinc-500 sm:block">
+                {o.priceCard ? <><div className="font-medium text-zinc-700 dark:text-zinc-300">{brl(o.priceCard)}</div><div>No cartão</div></> : '—'}
+              </div>
+              <span className="flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-accent-600 dark:text-accent-400">
+                <span className="hidden md:inline">Ver oferta</span>
+                <ExternalLink aria-hidden="true" className="h-4 w-4" />
+              </span>
+              {(o.coupon || o.promo) && (
+                <div className="col-span-full">
+                  {o.coupon && <CouponLine offer={o} />}
+                  {o.promo && <PromoLine promo={o.promo} />}
+                </div>
               )}
-              {o.openbox && <span className="text-xs text-amber-600">· produto aberto</span>}
-              {!o.inStock && <span className="text-xs text-red-500">esgotado</span>}
-            </div>
-            <div className="text-right">
-              <div className="flex items-center justify-end gap-1 font-bold tabular-nums">
-                {effectiveCash(o) < o.priceCash && <Ticket className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-label="com cupom" />}
-                {brl(effectiveCash(o))}
-              </div>
-              {o.priceCard && o.priceCard > o.priceCash + 1 && <div className="text-xs text-zinc-400">{brl(o.priceCard)} no cartão</div>}
-            </div>
-            {(o.coupon || o.promo) && (
-              <div className="w-full text-xs">
-                {o.coupon && <CouponLine offer={o} />}
-                {o.promo && <PromoLine promo={o.promo} />}
-              </div>
-            )}
-            <div className="w-full text-[11px] text-zinc-400">preço visto {ago(o.collectedAt)}</div>
-          </a>
-        </li>
-      ))}
+            </a>
+          </li>
+        );
+      })}
     </ul>
   );
 }

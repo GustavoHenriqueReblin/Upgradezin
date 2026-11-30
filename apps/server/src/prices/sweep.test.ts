@@ -61,12 +61,13 @@ describe('rotina de preços pelas páginas de categoria', () => {
     // A página 3 veio igual à 2: a lista não anda mais.
     expect(page(db, 'psu', 3, 200, [offer('2', 500), offer('3', 600)], T0 + 2)).toMatchObject({ listEnded: true, roundDone: true, repeated: true, outOfStock: 0 });
     expect(inStockOf(db, '9')).toBe(true); // não visto, mas a lista pode não ter sido lida inteira
-    expect(sweepState(db, 's1', 'psu')).toEqual({ page: 1, doneAt: iso(T0 + 2) });
-    // Volta completa (varredura): a mesma regra, não vai até o teto de 200.
+    expect(sweepState(db, 's1', 'psu')).toEqual({ page: 1, doneAt: iso(T0 - 30 * H), partialAt: iso(T0 + 2) });
+    // A varredura da madrugada também mantém a data da última volta que chegou ao fim.
     restartSweep(db, 's1', 'psu', { full: true });
     page(db, 'psu', 1, 200, [offer('1', 400)], T0 + 10);
     expect(page(db, 'psu', 2, 200, [offer('2', 500)], T0 + 11)).toMatchObject({ listEnded: false });
-    expect(page(db, 'psu', 3, 200, [offer('2', 500)], T0 + 12)).toMatchObject({ roundDone: true, repeated: true });
+    expect(page(db, 'psu', 3, 200, [offer('2', 500)], T0 + 12)).toMatchObject({ roundDone: true, repeated: true, incomplete: true });
+    expect(sweepState(db, 's1', 'psu')).toEqual({ page: 1, doneAt: iso(T0 - 30 * H), partialAt: iso(T0 + 12) });
   });
 
   it('a lista acaba na primeira página sem nada em estoque (as lojas listam os em estoque primeiro)', () => {
@@ -118,7 +119,8 @@ describe('rotina de preços pelas páginas de categoria', () => {
     const db = openDb(':memory:');
     restartSweep(db, 's1', 'psu', { full: true });
     expect(page(db, 'psu', 25, 300, [], T0, { inStock: 0 })).toMatchObject({ listEnded: false });
-    expect(page(db, 'psu', FULL_SWEEP_MAX_PAGES, 300, [], T0 + 1, { inStock: 0 })).toMatchObject({ roundDone: true, outOfStock: 0 });
+    expect(page(db, 'psu', FULL_SWEEP_MAX_PAGES, 300, [], T0 + 1, { inStock: 0 })).toMatchObject({ roundDone: true, incomplete: true, outOfStock: 0 });
+    expect(sweepState(db, 's1', 'psu')).toEqual({ page: 1, partialAt: iso(T0 + 1) });
   });
 
   it('fim da volta: o que estava em estoque e não apareceu nela vira "sem estoque"; voltou ao estoque, a volta seguinte grava de novo', () => {
@@ -227,15 +229,19 @@ describe('páginas de categoria: configuração e adapters', () => {
     expect(o).toMatchObject({ store: 's3', storeSku: '20813', brand: 'AMD', priceCash: 1199.99, inStock: true, url: 'https://www.s3.example/produto/20813/processador-amd-ryzen-7-5700x-34ghz-46ghz-turbo-8-cores-16-threads-am4-sem-cooler-100-100000926wof' });
     expect(o.specs.cpuLine).toBe('Ryzen 7');
     expect(mapS3Card(cards[3]!, '2026-11-21T00:00:00.000Z', 'cpu')).toBeNull(); // esgotado não tem preço
+    const soldOutWithPrice = parseS3ListCards('<div class="product-item"><a class="product-item__name" href="/produto/1">Processador Ryzen 7 5700X</a><div class="tbt_esgotado"></div><div class="product-item__new-price"><span>R$ 999,00</span></div></div>')[0]!;
+    expect(mapS3Card(soldOutWithPrice, '2026-11-21T00:00:00.000Z', 'cpu')).toMatchObject({ priceCash: 999, inStock: false });
     expect(s3MoreUrl('https://www.s3.example/hardware/placas-mae', 2)).toBe(
       'https://www.s3.example/hardware/placas-mae?app=true&url=%2Fhardware%2Fplacas-mae&more=true&filter%5Bmarca%5D=&filter%5Border%5D=&filter%5Bpg%5D=2&filter%5Bstr%5D=',
     );
     expect(parseS3More('<html><body>Página normal</body></html>')).toBeNull();
 
-    const urls: string[] = [];
-    usePageLoader(async (_store, url) => {
-      urls.push(url);
-      return { html: fixture(url.includes('more=true') ? 's3-category-more.html' : 's3-category-cpu.html'), url, title: '' };
+    const calls: { url: string; morePage?: number; keepTab?: boolean }[] = [];
+    usePageLoader(async (_store, url, opts) => {
+      calls.push({ url, morePage: opts.morePage, keepTab: opts.keepTab });
+      if (!opts.morePage) return { html: fixture('s3-category-cpu.html'), url, title: '' };
+      const html = parseS3More(fixture('s3-category-more.html'))!.more;
+      return { html, url, title: '' };
     });
     const signal = new AbortController().signal;
     const p1 = await s3.sweepPage!({ category: 'cpu', url: 'https://www.s3.example/hardware/processadores', page: 1, signal });
@@ -244,7 +250,7 @@ describe('páginas de categoria: configuração e adapters', () => {
     const p2 = await s3.sweepPage!({ category: 'motherboard', url: 'https://www.s3.example/hardware/placas-mae', page: 2, signal });
     expect(p2).toMatchObject({ totalPages: 2, inStock: 2 }); // última: sem o botão
     expect(p2.offers.map((x) => x.brand)).toEqual(['MSI', 'ASRock']);
-    expect(urls[1]).toContain('filter%5Bpg%5D=2');
+    expect(calls[1]).toEqual({ url: 'https://www.s3.example/hardware/placas-mae', keepTab: true, morePage: 2 });
   });
 });
 

@@ -26,6 +26,10 @@ function fakeTabs(o: { links?: (from: string) => string[]; rscOf?: (href: string
         url = here.origin + href;
         return { clicked: true, rsc: o.rscOf ? o.rscOf(href) : `dados de ${href}`, via: 'click' };
       },
+      clickMore: async (page) => {
+        log.push(`aba${n} ver mais ${page}`);
+        return { html: page === 2 ? '<div>novos anúncios</div>' : null, url, title: 'Lista' };
+      },
       title: async () => o.title?.(url) ?? 'Lista',
       currentUrl: async () => url,
       content: async () => '<html>ok</html>',
@@ -46,6 +50,15 @@ afterEach(async () => {
 const BASE = 'https://www.s2.example/hardware';
 
 describe('aba mantida nas páginas de uma lista (keepTab)', () => {
+  it('S3 usa Ver mais na mesma aba e encerra a paginação se o botão não avançar', async () => {
+    const t = fakeTabs();
+    const url = 'https://www.s3.example/hardware/memorias';
+    await loadPage('s3', url, { keepTab: true });
+    expect(await loadPage('s3', url, { keepTab: true, morePage: 2 })).toMatchObject({ html: '<div>novos anúncios</div>' });
+    await expect(loadPage('s3', url, { keepTab: true, morePage: 3 })).rejects.toThrow('não trouxe novos anúncios');
+    expect(t.log).toEqual([`aba1 goto ${url}`, 'aba1 ver mais 2', 'aba1 ver mais 3']);
+    expect(t.counts()).toEqual({ opened: 1, closed: 1 });
+  });
   it('a primeira página abre o endereço; a próxima da mesma lista é pelo clique no link (dados do pedido do site); outra categoria abre o endereço', async () => {
     const t = fakeTabs();
     expect((await loadPage('s2', `${BASE}/fonte`, { keepTab: true })).rsc).toBeUndefined();

@@ -131,6 +131,8 @@ export interface LoadOptions {
    * KEPT_TAB_IDLE_MS parada, ou quando uma página dá erro.
    */
   keepTab?: boolean;
+  /** Página que o botão "Ver mais" deve acrescentar na aba da categoria. */
+  morePage?: number;
   /** Espera este seletor aparecer (até 15 s) antes de ler; sem ele, lê assim que a página carrega. */
   waitFor?: string;
   /**
@@ -143,6 +145,7 @@ export interface LoadOptions {
 
 /** Erro ao abrir a página, com o endereço em que a aba estava (para reconhecer redirecionamento). */
 export type PageError = Error & { finalUrl?: string };
+export class CategoryPaginationError extends Error {}
 
 type Loader = (store: StoreId, url: string, opts: LoadOptions) => Promise<LoadedPage>;
 
@@ -198,6 +201,19 @@ async function keptTabLoad(store: StoreId, url: string, opts: LoadOptions): Prom
     keptTabs.set(store, k);
   }
   try {
+    if (opts.morePage !== undefined) {
+      if (!current || current !== url) throw new CategoryPaginationError('A aba da categoria foi perdida durante a paginação.');
+      const before = await k.t.tab.title();
+      if (CHALLENGE.test(before)) throw new BlockedError(store, 'needs-human', 'Verificação anti-bot não resolvida');
+      if (MAINTENANCE.test(before)) throw new BlockedError(store, 'unavailable', 'Página de manutenção');
+      opts.signal?.throwIfAborted();
+      const result = await k.t.tab.clickMore(opts.morePage);
+      if (CHALLENGE.test(result.title)) throw new BlockedError(store, 'needs-human', 'Verificação anti-bot não resolvida');
+      if (MAINTENANCE.test(result.title)) throw new BlockedError(store, 'unavailable', 'Página de manutenção');
+      if (!result.html || result.url !== current) throw new CategoryPaginationError('O botão Ver mais não trouxe novos anúncios da categoria.');
+      keepAlive(store, k);
+      return { ...result, html: result.html };
+    }
     // A próxima da mesma lista, com o link dela na página aberta: pelo clique.
     const target = new URL(url);
     const href = target.pathname + target.search;

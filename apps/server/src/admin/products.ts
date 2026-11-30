@@ -16,6 +16,11 @@ export function listProducts(db: Db, f: AdminProductFilter = {}): AdminProductPa
   if (f.store) where.push('l.store = ?'), args.push(f.store);
   if (f.category) where.push('l.category = ?'), args.push(f.category);
   if (f.inStock !== undefined) where.push(`json_extract(l.offer, '$.inStock') = ?`), args.push(f.inStock ? 1 : 0);
+  const productId = f.productId?.trim();
+  if (productId) {
+    where.push("COALESCE(l.product_key, 'id:' || l.id) = ? COLLATE NOCASE");
+    args.push(productId);
+  }
   // Texto: no título ou no código; % e _ são literais (escapados com !), não curingas.
   if (f.q?.trim()) {
     const like = `%${f.q.trim().toLowerCase().replace(/[!%_]/g, (c) => `!${c}`)}%`;
@@ -62,6 +67,7 @@ export function listProducts(db: Db, f: AdminProductFilter = {}): AdminProductPa
     return {
       store: r.store,
       sku: r.store_sku,
+      productId: r.product_key ?? `id:${r.id}`,
       category: r.category,
       title: r.title,
       url: r.url,

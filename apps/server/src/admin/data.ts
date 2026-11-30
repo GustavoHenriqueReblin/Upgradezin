@@ -69,6 +69,7 @@ export function coverage(db: Db, paths: (store: StoreId, category: CategoryId) =
         paths: n,
         sweeping: n && inProgress(s) ? { path: (s.path ?? 0) + 1, page: s.page } : null,
         sweptAt: s.doneAt ?? null,
+        ...(s.partialAt && { partialAt: s.partialAt }),
         lastOkAt: l?.last ?? null,
         // Páginas de produto lidas pela rotina de fichas.
         sheets: sheets.get(key) ?? 0,

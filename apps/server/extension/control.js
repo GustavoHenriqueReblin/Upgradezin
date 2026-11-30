@@ -142,6 +142,37 @@ const ops = {
   async info({ tabId }) {
     return info(tabId);
   },
+  /** Página de categoria que acrescenta cards pelo botão "Ver mais". */
+  async clickMore({ tabId, page, timeout }) {
+    const before = await inPage(tabId, (expected) => {
+      const button = document.querySelector('#pdmore');
+      if (!button || Number(button.getAttribute('data-pg')) !== expected) return null;
+      const links = Array.from(document.querySelectorAll('.product-item a.product-item__name[href]'), (a) => a.getAttribute('href'));
+      button.scrollIntoView({ block: 'center' });
+      button.click();
+      return links;
+    }, [page]);
+    if (!before) return { html: null, ...(await info(tabId)) };
+    const until = Date.now() + timeout;
+    while (Date.now() < until) {
+      const html = await inPage(tabId, (expected, previous) => {
+        const button = document.querySelector('#pdmore');
+        if (button && Number(button.getAttribute('data-pg')) <= expected) return null;
+        const seen = new Set(previous);
+        const cards = Array.from(document.querySelectorAll('.product-item')).filter((card) => {
+          const href = card.querySelector('a.product-item__name[href]')?.getAttribute('href');
+          return href && !seen.has(href);
+        });
+        if (!cards.length) return null;
+        return cards.map((card) => card.outerHTML).join('') + (button?.outerHTML ?? '');
+      }, [page, before]).catch(() => null);
+      if (html) return { html, ...(await info(tabId)) };
+      const { title } = await info(tabId);
+      if (/um momento|just a moment|attention required|verifique que voc|verify you are human|manuten[cç][aã]o|maintenance/i.test(title)) break;
+      await sleep(250);
+    }
+    return { html: null, ...(await info(tabId)) };
+  },
   async html({ tabId }) {
     const html = await inPage(tabId, () => (document.doctype ? '<!DOCTYPE html>' : '') + document.documentElement.outerHTML);
     return { html, ...(await info(tabId)) };

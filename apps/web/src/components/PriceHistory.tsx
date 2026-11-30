@@ -1,14 +1,13 @@
 import { trackActivity, useActivityView } from '../activity.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import type { ListingHistory, Offer, StoreId } from '@upgradezin/shared';
+import { priceHistoryDay, type ListingHistory, type Offer, type StoreId } from '@upgradezin/shared';
 import { brl } from '../format.ts';
 import { storeName } from '../stores.ts';
 
 /**
- * Histórico de preço de um produto: uma linha em degrau por loja (o preço vale até a próxima
- * mudança), à vista com cupom. Trecho tracejado = sem estoque. Passar o mouse mostra o preço de
- * cada loja naquele dia; "Ver tabela" lista as mudanças.
+ * Histórico por loja, à vista com cupom. A linha liga os registros de dias consecutivos.
+ * Trecho tracejado indica sem estoque. "Ver tabela" lista os registros.
  */
 
 const DAY = 86_400_000;
@@ -22,7 +21,7 @@ type RangeId = (typeof RANGES)[number]['id'];
 /** Cor fixa por loja no gráfico (index.css, .viz). */
 const SERIES_VAR: Record<StoreId, string> = { s1: 'var(--viz-s1)', s2: 'var(--viz-s2)', s3: 'var(--viz-s3)' };
 
-/** Anúncio que não aparece há mais que isto saiu da busca da loja: a linha para na última vez visto. */
+/** O resumo da tela usa os últimos preços vistos em até dois dias. */
 const GONE_AFTER = 2 * DAY;
 
 interface Series {
@@ -31,23 +30,23 @@ interface Series {
   steps: { from: number; to: number; price: number; inStock: boolean }[];
 }
 
-function toSeries(h: ListingHistory, now: number): Series | null {
+export function toSeries(h: ListingHistory): Series | null {
   if (!h.points.length) return null;
-  const seen = h.lastSeenAt ? Date.parse(h.lastSeenAt) : now;
-  const end = now - seen > GONE_AFTER ? seen : now;
-  const steps = h.points.map((p, i) => ({
-    from: Date.parse(p.at),
-    to: i + 1 < h.points.length ? Date.parse(h.points[i + 1]!.at) : end,
-    price: p.effectiveCash,
-    inStock: p.inStock,
-  }));
-  return { store: h.store, steps: steps.filter((s) => s.to > s.from || steps.length === 1) };
+  const last = h.points.at(-1)!;
+  const points = h.lastSeenAt && Date.parse(h.lastSeenAt) > Date.parse(last.at) ? [...h.points, { ...last, at: h.lastSeenAt }] : h.points;
+  const steps = points.map((p, i) => {
+    const from = Date.parse(p.at);
+    const next = i + 1 < points.length ? Date.parse(points[i + 1]!.at) : from;
+    const to = priceHistoryDay(next) - priceHistoryDay(from) <= 1 ? next : from;
+    return { from, to, price: p.effectiveCash, inStock: p.inStock };
+  });
+  return { store: h.store, steps };
 }
 
-const valueAt = (s: Series, t: number) => s.steps.find((x) => t >= x.from && t <= x.to);
+const valueAt = (s: Series, t: number) => s.steps.findLast((x) => t >= x.from && t <= x.to);
 
-const day = (t: number) => new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
-const dayFull = (t: number) => new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const day = (t: number) => new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' });
+const dayFull = (t: number) => new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' });
 
 /** Histórico em janela (botão do card da busca). */
 export function PriceHistory({ title, offers, onClose }: { title: string; offers: Offer[]; onClose: () => void }) {
@@ -103,15 +102,15 @@ export function PriceHistoryBody({ offers }: { offers: Offer[] }) {
   }, [offers]);
 
   const now = useMemo(() => Date.now(), [data]);
-  const series = useMemo(() => (data ?? []).map((h) => toSeries(h, now)).filter((s): s is Series => !!s), [data, now]);
+  const series = useMemo(() => (data ?? []).map(toSeries).filter((s): s is Series => !!s), [data]);
   const first = series.length ? Math.min(...series.map((s) => s.steps[0]!.from)) : now;
   const days = RANGES.find((r) => r.id === range)!.days;
   const x0 = Number.isFinite(days) ? Math.max(first, now - days * DAY) : first;
 
   // Resumo: preço agora (menor entre as lojas com estoque) e menor/maior do período escolhido.
   const inWindow = series.flatMap((s) => s.steps.filter((x) => x.to >= x0 && x.inStock).map((x) => ({ ...x, store: s.store })));
-  const nowPrices = series.map((s) => ({ store: s.store, v: valueAt(s, now) })).filter((x) => x.v?.inStock && x.v.to >= now - GONE_AFTER);
-  const current = nowPrices.length ? nowPrices.reduce((a, b) => (b.v!.price < a.v!.price ? b : a)) : null;
+  const nowPrices = series.map((s) => ({ store: s.store, v: s.steps.at(-1)! })).filter((x) => x.v.inStock && x.v.from >= now - GONE_AFTER);
+  const current = nowPrices.length ? nowPrices.reduce((a, b) => (b.v.price < a.v.price ? b : a)) : null;
   const low = inWindow.length ? inWindow.reduce((a, b) => (b.price < a.price ? b : a)) : null;
   const high = inWindow.length ? inWindow.reduce((a, b) => (b.price > a.price ? b : a)) : null;
 
@@ -128,7 +127,7 @@ export function PriceHistoryBody({ offers }: { offers: Offer[] }) {
       ) : (
         <>
           <div className="mb-4 grid grid-cols-3 gap-3 text-sm">
-            <Stat label="Agora" value={current ? brl(current.v!.price) : '—'} sub={current ? storeName(current.store) : 'sem estoque'} />
+            <Stat label="Último preço" value={current ? brl(current.v.price) : '—'} sub={current ? `${storeName(current.store)}, ${day(current.v.from)}` : 'sem preço recente'} />
             <Stat label="Menor no período" value={low ? brl(low.price) : '—'} sub={low ? `${storeName(low.store)}, ${day(Math.max(low.from, x0))}` : ''} />
             <Stat label="Maior no período" value={high ? brl(high.price) : '—'} sub={high ? `${storeName(high.store)}, ${day(Math.max(high.from, x0))}` : ''} />
           </div>
@@ -158,10 +157,12 @@ export function PriceHistoryBody({ offers }: { offers: Offer[] }) {
             </div>
           </div>
 
-          {table ? <HistoryTable data={data} /> : <Chart series={series} x0={x0} x1={now} />}
+          {table ? <HistoryTable data={data} /> : series.some((s) => s.steps.at(-1)!.to >= x0)
+            ? <Chart series={series.filter((s) => s.steps.at(-1)!.to >= x0)} x0={x0} x1={now} />
+            : <p className="py-10 text-center text-sm text-zinc-500">Nenhum preço registrado neste período.</p>}
 
           <div className="mt-3 flex items-center justify-between text-xs text-zinc-500">
-            <span>À vista com cupom. Tracejado: sem estoque. Acompanhado desde {dayFull(first)}.</span>
+            <span>À vista com cupom. Tracejado indica falta de estoque. Espaços na linha indicam períodos sem registro. Primeiro registro em {dayFull(first)}.</span>
             <button onClick={() => {
               if (!table) trackActivity({ screen: 'prices', action: 'priceTable', product: offers[0]?.productKey });
               setTable(!table);
@@ -262,7 +263,10 @@ function Chart({ series, x0, x1 }: { series: Series[]; x0: number; x1: number })
             .map((x, i, arr) => {
               const next = arr[i + 1];
               // Degrau: horizontal até a próxima mudança, depois vertical até o novo preço.
-              const d = `M${X(x.from)},${Y(x.price)}H${X(x.to)}${next ? `V${Y(next.price)}` : ''}`;
+              const d = `M${X(x.from)},${Y(x.price)}H${X(x.to)}${next?.from === x.to ? `V${Y(next.price)}` : ''}`;
+              if (x.from === x.to) {
+                return <circle key={`${s.store}-${i}`} cx={X(x.from)} cy={Y(x.price)} r={3} stroke={SERIES_VAR[s.store]} fill={x.inStock ? SERIES_VAR[s.store] : 'none'} />;
+              }
               return (
                 <path
                   key={`${s.store}-${i}`}

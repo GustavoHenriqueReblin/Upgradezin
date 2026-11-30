@@ -356,6 +356,34 @@ describe('rotas das ações (pausa, coletar agora, rotina)', () => {
     expect((await list('ownRetail=talvez')).statusCode).toBe(400);
   });
 
+  it('filtra Produtos e Fichas pelo ID do modelo, mantendo os códigos dos anúncios em Produtos', async () => {
+    const { app, cookie, db } = await setup();
+    const at = new Date().toISOString();
+    const title = 'Kingston Fury Beast DDR5 8 GB KF556C36BBE-8';
+    const ram = (store: 's1' | 's3', sku: string, inStock: boolean, openbox = false) => ({
+      store, storeSku: sku, title: title + (openbox ? ' - OPEN BOX' : ''), url: `https://${store}.example/${sku}`,
+      priceCash: 100, inStock, openbox, marketplace: false, specs: {}, modelKey: 'kingston beast', collectedAt: at,
+    }) as Offer;
+    saveCollection(db, { store: 's1', category: 'ram', offers: [ram('s1', '1079831', false)], at });
+    saveCollection(db, { store: 's3', category: 'ram', offers: [ram('s3', '24330', true), ram('s3', '38019', false, true)], at });
+    db.exec("UPDATE listings SET product_key = 'ram:KF556C36BBE8'");
+    const list = async (path: string, query: string) => (await app.inject({ url: `/api/admin/${path}?${query}`, headers: { cookie } })).json();
+    const filter = 'productId=ram%3Akf556c36bbe8';
+    const products = await list('products', filter);
+    expect(products.total).toBe(3);
+    expect(products.items).toEqual(expect.arrayContaining(['24330', '38019', '1079831'].map((sku) => expect.objectContaining({ sku, productId: 'ram:KF556C36BBE8' }))));
+    expect(await list('products', `${filter}&store=s1&inStock=1`)).toMatchObject({ total: 0, items: [] });
+    expect(await list('products', `${filter}&q=38019&pageSize=1`)).toMatchObject({ total: 1, items: [{ sku: '38019' }] });
+    expect(await list('sheets/products', filter)).toMatchObject({ total: 1, items: [{ key: 'ram:KF556C36BBE8' }] });
+    for (const path of ['products', 'sheets/products']) {
+      expect(await list(path, 'productId=38019')).toMatchObject({ total: 0, items: [] });
+    }
+    const { id } = db.prepare("SELECT id FROM listings WHERE store_sku = '38019'").get() as { id: number };
+    db.prepare("UPDATE listings SET product_key = NULL WHERE store_sku = '38019'").run();
+    expect(await list('products', `productId=id:${id}`)).toMatchObject({ total: 1, items: [{ sku: '38019', productId: `id:${id}` }] });
+    expect(await list('sheets/products', `productId=id:${id}`)).toMatchObject({ total: 1, items: [{ key: `id:${id}` }] });
+  });
+
   it('produtos e fichas: listas paginadas com filtros, cobertura, texto da página, rotina de fichas e "Ler ficha"', async () => {
     const { app, cookie, db } = await setup();
     const list = await app.inject({ url: '/api/admin/products?store=s1&inStock=1&page=1&pageSize=20', headers: { cookie } });

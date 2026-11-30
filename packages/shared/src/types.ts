@@ -367,6 +367,10 @@ export interface ListingHistory {
   lastSeenAt?: string;
 }
 
+/** Dia do histórico em Brasília. O catálogo começou depois do fim do horário de verão. */
+export const priceHistoryDay = (at: string | number): number =>
+  Math.floor(((typeof at === 'string' ? Date.parse(at) : at) - 3 * 3_600_000) / 86_400_000);
+
 export interface Coupon {
   /** Código para digitar no carrinho, quando a loja informa. */
   code?: string;

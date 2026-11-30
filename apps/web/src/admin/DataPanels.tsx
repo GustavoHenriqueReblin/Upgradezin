@@ -169,9 +169,11 @@ export function CoveragePanel({ onUnauthorized }: Props) {
                 ? 'não configurada'
                 : r.sweeping
                   ? `lendo: ${r.paths > 1 ? `caminho ${r.sweeping.path}, ` : ''}pág. ${r.sweeping.page}`
-                  : r.sweptAt
-                    ? `volta completa ${formatWhen(r.sweptAt)}`
-                    : 'ainda não lida'}
+                  : r.partialAt
+                    ? `volta incompleta ${formatWhen(r.partialAt)}`
+                    : r.sweptAt
+                      ? `volta completa ${formatWhen(r.sweptAt)}`
+                      : 'ainda não lida'}
             </Td>
             <Td className="tabular-nums">
               {r.sheets === null ? (

@@ -52,7 +52,7 @@ export const sheetPct = (read: number, queue: number) => (read + queue ? Math.mi
  */
 export function SheetsPanel({ onUnauthorized }: Props) {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [filters, setFilters] = useState<Filters>({ category: 'cpu', state: '', q: '', page: 1, inStock: '', ownRetail: '' });
+  const [filters, setFilters] = useState<Filters>({ category: 'cpu', state: '', q: '', productId: '', page: 1, inStock: '', ownRetail: '' });
   const set = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch, page: patch.page ?? 1 }));
   const fail = useCallback(
     (err: unknown) => {
@@ -231,6 +231,7 @@ interface Filters {
   category: CategoryId | '';
   state: SheetFilterState | '';
   q: string;
+  productId: string;
   page: number;
   inStock: OfferFilter;
   ownRetail: OfferFilter;
@@ -246,6 +247,7 @@ function Products({
   const { category, state } = filters;
   const request = useRef(0);
   const [text, setText] = useState('');
+  const [productId, setProductId] = useState('');
   const [response, setResponse] = useState<{ filters: Filters; data: SheetProductPage } | null>(null);
   const data = response?.filters === filters ? response.data : null;
   const [stores, setStores] = useState<Map<string, string>>(new Map());
@@ -263,6 +265,7 @@ function Products({
     if (category) q.set('category', category);
     if (state) q.set('state', state);
     if (filters.q) q.set('q', filters.q);
+    if (filters.productId) q.set('productId', filters.productId);
     if (filters.inStock) q.set('inStock', filters.inStock);
     if (filters.ownRetail) q.set('ownRetail', filters.ownRetail);
     adminApi<SheetProductPage>(`/sheets/products?${q}`)
@@ -317,10 +320,13 @@ function Products({
           className="flex min-w-0 flex-[1_1_12rem] gap-1"
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
-            set({ q: text.trim() });
+            const id = productId.trim();
+            set({ q: text.trim(), productId: id, ...(id && id !== filters.productId && { category: '' }) });
           }}
         >
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Título ou código" maxLength={80} className={`${select} min-w-0 flex-1`} />
+          <input value={productId} onChange={(e) => setProductId(e.target.value)} aria-label="ID do produto" placeholder="ID do produto"
+            maxLength={200} className={`${select} w-36 min-w-0`} />
           <button type="submit" className="rounded-lg border border-zinc-300 px-2 hover:border-accent-500 dark:border-zinc-700" aria-label="Buscar">
             <Search className="h-4 w-4" />
           </button>
@@ -332,7 +338,7 @@ function Products({
       ) : !data.items.length ? (
         <p className="text-sm text-zinc-500">Nenhum produto com esses filtros.</p>
       ) : (
-        <Table head={['', 'Produto', ...(category ? [] : ['Categoria']), 'Ficha', ...(category ? fields.map((f) => f.label) : ['Faltando'])]}>
+        <Table head={['', 'Produto', 'ID do produto', ...(category ? [] : ['Categoria']), 'Ficha', ...(category ? fields.map((f) => f.label) : ['Faltando'])]}>
           {data.items.map((p) => {
             const isOpen = open === p.key;
             return (
@@ -345,6 +351,7 @@ function Products({
                     <span className="line-clamp-2">{p.title}</span>
                     <span className="text-xs text-zinc-500">{[...new Set(p.listings.map((l) => stores.get(l.store) ?? l.store))].join(' · ')}</span>
                   </Td>
+                  <Td className="break-all font-mono text-xs">{p.key}</Td>
                   {!category && <Td className="whitespace-nowrap text-xs">{CATEGORY_DEFS[p.category].name}</Td>}
                   <Td>
                     <span className={`whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ${STATE_TONE[p.state]}`}>{SHEET_STATE_LABEL[p.state]}</span>
@@ -362,7 +369,7 @@ function Products({
                 </tr>
                 {isOpen && (
                   <tr className="bg-zinc-50 dark:bg-zinc-950/40">
-                    <td colSpan={category ? fields.length + 3 : 5} className="px-3 py-3">
+                    <td colSpan={category ? fields.length + 4 : 6} className="px-3 py-3">
                       <ProductDetail p={p} names={stores} fail={fail} onMessage={onMessage} onCompletion={load} />
                     </td>
                   </tr>

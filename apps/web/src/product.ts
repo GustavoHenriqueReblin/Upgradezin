@@ -1,4 +1,4 @@
-import { effectiveCash, isOwnRetailOffer, MAX_BUILD_DRIVES, productPath, type Offer, type ProductGroup, type ProductPage } from '@upgradezin/shared';
+import { CATEGORY_DEFS, effectiveCash, isOwnRetailOffer, MAX_BUILD_DRIVES, parseCpuModel, productPath, type Offer, type ProductGroup, type ProductPage } from '@upgradezin/shared';
 import { buildDrives, editDrive, type BuildItem, type SavedBuild } from './build.ts';
 
 type ProductPriceResult = { page: ProductPage; checked: number };
@@ -54,8 +54,7 @@ const byStockThenPrice = (a: Offer, b: Offer) => Number(b.inStock) - Number(a.in
 /**
  * Ofertas da página do produto: as da própria loja (novo) aparecem; produto aberto e outros vendedores
  * ficam atrás de um botão. O melhor preço e o histórico são só das da própria loja (o histórico usa
- * todas quando o produto não tem nenhuma da própria loja). `rest`: as da própria loja sem a do melhor
- * preço (que já aparece em cima, com o botão).
+ * todas quando o produto não tem nenhuma da própria loja).
  */
 export function splitOffers(offers: Offer[]) {
   const main = offers.filter(trustedOffer).sort(byStockThenPrice);
@@ -63,12 +62,27 @@ export function splitOffers(offers: Offer[]) {
   const best = main.find((o) => o.inStock);
   return {
     main,
-    rest: main.filter((o) => o !== best),
+    available: main.filter((o) => o.inStock),
+    soldOut: main.filter((o) => !o.inStock),
     others,
     best,
     othersInStock: others.filter((o) => o.inStock).length,
     history: main.length ? main : others,
   };
+}
+
+export function productHeading(page: ProductPage, offer?: Offer) {
+  const category = CATEGORY_DEFS[page.category].name;
+  const name = page.title.toLowerCase().startsWith(`${category.toLowerCase()} `) ? page.title.slice(category.length).trimStart() : page.title;
+  const cpu = page.category === 'cpu' ? parseCpuModel(page.title) : undefined;
+  const specs = offer?.specs;
+  const title = cpu ? `${cpu.brand === 'amd' ? 'AMD' : 'Intel'} ${cpu.line} ${cpu.model}` : name;
+  const highlights = cpu ? [
+    specs?.socket ?? cpu.socket,
+    specs?.cores && specs.threads ? `${specs.cores} núcleos / ${specs.threads} threads` : undefined,
+    specs?.igpu === undefined ? undefined : specs.igpu ? 'Com vídeo integrado' : 'Sem vídeo integrado',
+  ].filter(Boolean) : [];
+  return { title, highlights };
 }
 
 /** Página do produto de um card: a da melhor oferta, ou a de qualquer oferta do grupo que o servidor conheça. */

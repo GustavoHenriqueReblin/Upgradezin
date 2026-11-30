@@ -87,6 +87,7 @@ const AttemptsQuery = z.object({
   ...Paging,
 });
 const ProductsQuery = z.object({
+  productId: z.string().trim().max(200).optional(),
   store: z.enum(STORES).optional(),
   category: z.enum(CATEGORIES).optional(),
   inStock: z.enum(['1', '0']).transform((v) => v === '1').optional(),
@@ -94,6 +95,7 @@ const ProductsQuery = z.object({
   ...Paging,
 });
 const SheetProductsQuery = z.object({
+  productId: z.string().trim().max(200).optional(),
   category: z.enum(CATEGORIES).optional(),
   state: z.enum(['complete', 'incomplete', 'unread', 'exhausted', 'manual']).optional(),
   inStock: z.enum(['1', '0']).transform((v) => v === '1').optional(),

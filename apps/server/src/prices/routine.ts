@@ -172,7 +172,8 @@ async function sweepCategory(store: StoreId, signal: AbortSignal): Promise<boole
       pages++;
       saved += r.saved;
       if (r.roundDone) {
-        console.info(`[rotina ${store}] ${category}: ${pages} página(s), ${saved} ofertas gravadas; volta completa${r.outOfStock ? `, ${r.outOfStock} sem estoque agora` : ''}`);
+        const result = r.incomplete ? 'volta incompleta' : 'volta completa';
+        console.info(`[rotina ${store}] ${category}: ${pages} página(s), ${saved} ofertas gravadas; ${result}${r.outOfStock ? `, ${r.outOfStock} sem estoque agora` : ''}`);
         return true;
       }
     }

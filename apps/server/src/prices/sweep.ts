@@ -31,6 +31,8 @@ export interface SweepState {
   capped?: boolean;
   /** Fim da última volta completa. */
   doneAt?: string;
+  /** Última volta encerrada sem chegar ao fim de todos os caminhos. */
+  partialAt?: string;
   /** Última falha (erro que não é bloqueio): a categoria espera antes de tentar de novo. */
   failedAt?: string;
   /** Volta completa: até o fim da lista, esgotados também. */
@@ -72,7 +74,8 @@ export const inProgress = (s: SweepState) => (s.path ?? 0) > 0 || s.page > 1;
  * intervalo. `full`: volta completa, até o fim da lista (esgotados também).
  */
 export function restartSweep(db: Db, store: StoreId, category: CategoryId, opts: { full?: boolean } = {}): void {
-  saveState(db, store, category, { page: 1, ...(opts.full && { full: true }) });
+  const previous = sweepState(db, store, category);
+  saveState(db, store, category, { page: 1, ...(opts.full && { full: true, ...(previous.doneAt && { doneAt: previous.doneAt }) }) });
 }
 
 /**
@@ -96,7 +99,7 @@ export function nextSweep(
       return { category, s: (s.path ?? 0) < n ? s : { ...s, path: 0, page: 1 } };
     })
     .filter(({ s }) => !(s.failedAt && Date.parse(s.failedAt) > now - retryMs))
-    .filter(({ s }) => inProgress(s) || !s.doneAt || Date.parse(s.doneAt) <= now - refreshMs);
+    .filter(({ s }) => inProgress(s) || Date.parse(s.partialAt ?? s.doneAt ?? '') <= now - refreshMs || (!s.doneAt && !s.partialAt));
   const rank = (s: SweepState) => (inProgress(s) ? 0 : !s.doneAt ? 1 : 2);
   due.sort((a, b) => rank(a.s) - rank(b.s) || (a.s.doneAt ?? '').localeCompare(b.s.doneAt ?? ''));
   const first = due[0];
@@ -124,7 +127,7 @@ export interface SweepPageRun {
  * aconteceu: quantas ofertas gravou, se a lista do caminho acabou, se a volta acabou e quantos
  * anúncios passaram a "sem estoque" no fim dela.
  */
-export function recordSweepPage(db: Db, run: SweepPageRun): { saved: number; listEnded: boolean; roundDone: boolean; outOfStock: number; repeated: boolean } {
+export function recordSweepPage(db: Db, run: SweepPageRun): { saved: number; listEnded: boolean; roundDone: boolean; incomplete: boolean; outOfStock: number; repeated: boolean } {
   const { store, category, path, paths, page, totalPages, inStock, offers, at } = run;
   const prev = sweepState(db, store, category);
   // Página que só traz o que esta volta já viu (a loja devolveu de novo uma página anterior): a lista
@@ -157,9 +160,15 @@ export function recordSweepPage(db: Db, run: SweepPageRun): { saved: number; lis
     saveState(db, store, category, { path: path + 1, page: 1, startedAt: started, capped: capped || atCap, doneAt: prev.doneAt, ...mode });
   } else {
     if (!capped && !atCap) outOfStock = markOutOfStock(db, store, category, started, at);
-    saveState(db, store, category, { page: 1, doneAt: at });
+    if (capped || atCap) recordSweepIncomplete(db, store, category, at);
+    else saveState(db, store, category, { page: 1, doneAt: at });
   }
-  return { saved: keep.length, listEnded, roundDone: listEnded && path + 1 >= paths, outOfStock, repeated };
+  return { saved: keep.length, listEnded, roundDone: listEnded && path + 1 >= paths, incomplete: capped || atCap, outOfStock, repeated };
+}
+
+export function recordSweepIncomplete(db: Db, store: StoreId, category: CategoryId, at: string): void {
+  const { doneAt } = sweepState(db, store, category);
+  saveState(db, store, category, { page: 1, ...(doneAt && { doneAt }), partialAt: at });
 }
 
 /** Erro numa página (fora bloqueio): a categoria espera e depois retoma da mesma página. */

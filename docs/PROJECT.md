@@ -31,7 +31,7 @@ Fora do escopo: marketplaces abertos, usado/recondicionado, checkout, afiliados,
 
 ## 3. Funcionalidades
 
-No admin, fichas em revisão podem ser concluídas com campos pendentes e reabertas. O monitoramento do servidor continua ativo em qualquer aba do painel.
+No admin, Produtos lista um anúncio por loja e código, com link para a página pública nos detalhes. Produtos e Fichas mostram o ID do modelo e permitem filtrar por ele. Fichas em revisão podem ser concluídas com campos pendentes e reabertas. O monitoramento do servidor continua ativo em qualquer aba do painel.
 
 A aba Atividade mostra as telas mais abertas, as ações mais usadas e um histórico filtrável dos últimos 90 dias. O painel identifica contas pelo e-mail e mantém o ID temporário para visitantes. A coleta começa quando a versão com esse recurso entra em uso.
 
@@ -82,7 +82,7 @@ deploy/         serviços e scripts do servidor (fora do git)
 
 **Fluxo de dados:**
 
-1. A **rotina** lê as páginas de categoria de cada loja (caminhos configurados no admin) e grava cada anúncio em `listings` e as mudanças de preço em `price_points`. A **varredura completa** lê todas as páginas de todas as categorias (também de madrugada, `NIGHTLY_SWEEP_HOUR`, padrão 1h).
+1. A **rotina** lê as páginas de categoria de cada loja (caminhos configurados no admin) e grava cada anúncio em `listings` e a primeira leitura de cada dia e as mudanças de preço em `price_points`. A **varredura completa** percorre as páginas configuradas de cada categoria (também de madrugada, `NIGHTLY_SWEEP_HOUR`, padrão 1h). Na S3, avança pelo botão “Ver mais”. Uma volta que para antes do fim aparece como incompleta na Cobertura. O gráfico deixa em branco os dias sem registros.
 2. A **rotina de fichas** abre a página de produto de cada anúncio sem ficha completa, guarda o texto da ficha em `sheet_pages` e os campos lidos em `sheet_<categoria>`.
 3. A **busca na web** pergunta à IA do Google o JSON da ficha dos produtos que as lojas não completaram (`sheet_web`); o admin completa à mão o resto (`sheet_manual`).
 4. O **site** lê do banco: cada oferta sai com a ficha juntada do produto (`applySheets` em `apps/server/src/prices/offer-sheets.ts`), e as specs da ficha valem no lugar das lidas do título.
@@ -99,7 +99,7 @@ Migrações por `PRAGMA user_version` em `apps/server/src/db/db.ts`: só acresce
 |---|---|
 | `meta` | chave/valor: pausas por loja, configuração das rotinas, intervalos por loja, categorias da varredura, marca do leitor de fichas (`sheet-reader`) |
 | `listings` | um anúncio (loja + código): título, URL, chave de modelo, EAN, part number, a última oferta (JSON `Offer`), `product_key` (mesmo produto em outras lojas) e `group_key` |
-| `price_points` | histórico: um ponto quando preço, cupom, oferta ou estoque mudam |
+| `price_points` | histórico: primeira leitura do dia e qualquer mudança de preço, cupom, oferta ou estoque |
 | `store_attempts` | cada consulta a uma loja (90 dias): origem, resultado, motivo de bloqueio, duração |
 | `store_configs` | nome, site, caminhos e cores de cada loja (os nomes reais ficam só aqui, nunca no código) |
 | `sheet_pages` | texto da ficha de cada página de produto lida (null: a página não tinha ficha) |

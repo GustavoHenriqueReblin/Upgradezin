@@ -232,6 +232,7 @@ export interface CoverageRow {
   sweeping: { path: number; page: number } | null;
   /** Fim da última volta completa. */
   sweptAt: string | null;
+  partialAt?: string;
   /** Último anúncio visto (de qualquer coleta). */
   lastOkAt: string | null;
   /** Anúncios com ficha técnica lida (placa de vídeo, gabinete, cooler); null nas outras categorias. */
@@ -252,23 +253,23 @@ export interface PerfGap {
   store: StoreId;
 }
 
-/** Um produto do catálogo (anúncio de uma loja) para a aba Produtos do admin. */
+/** Um anúncio do catálogo e os demais anúncios do mesmo modelo. */
 export interface AdminProduct {
   store: StoreId;
   sku: string;
-  category: CategoryId;
   title: string;
   url: string;
-  /** À vista com cupom, da última coleta. */
   price: number;
   inStock: boolean;
   firstSeenAt: string;
   lastSeenAt: string;
+  /** Chave do modelo, ou "id:<anúncio>" antes de o agrupamento atribuir uma chave. */
+  productId: string;
+  category: CategoryId;
   /** Specs lidas do título. */
   specs: Specs;
   /** Índice de desempenho em jogos (processador e placa de vídeo), quando a tabela conhece o modelo. */
   perf?: number;
-  /** Chave do produto (mesmo part number em todas as lojas) e quantos anúncios, nesta e nas outras lojas, são ele. */
   productKey?: string;
   siblings?: { store: StoreId; sku: string; title: string; url: string }[];
 }
@@ -289,6 +290,7 @@ export type AdminProductPage = AdminPage<AdminProduct>;
 
 /** Filtros da lista de produtos. */
 export interface AdminProductFilter {
+  productId?: string;
   store?: StoreId;
   category?: CategoryId;
   inStock?: boolean;
@@ -458,6 +460,7 @@ export type SheetFilterState = SheetState | 'exhausted' | 'manual';
 
 /** Filtros da lista de fichas (uma categoria, com os campos dela, ou todas: sem category). */
 export interface SheetProductFilter {
+  productId?: string;
   category?: CategoryId;
   state?: SheetFilterState;
   inStock?: boolean;

@@ -3,7 +3,7 @@ import { s1 } from '../adapters/s1.ts';
 import { s2 } from '../adapters/s2.ts';
 import { s3 } from '../adapters/s3.ts';
 import type { SearchContext, StoreAdapter } from '../adapters/types.ts';
-import { lastPageHtml, saveDebugHtml } from '../browser.ts';
+import { CategoryPaginationError, lastPageHtml, saveDebugHtml } from '../browser.ts';
 import { config } from '../config.ts';
 import { getDb } from '../db/instance.ts';
 import { BlockedError, PageLimitError, pageLimitUntil, registerBlock, withStore } from '../pace.ts';
@@ -12,7 +12,7 @@ import { recordAttempt, type NewAttempt } from './attempts.ts';
 import { hasListing, saveCollection } from './prices.ts';
 import { clearPageError } from './page-errors.ts';
 import { savePage } from './sheets.ts';
-import { recordSweepFailure, recordSweepPage } from './sweep.ts';
+import { recordSweepFailure, recordSweepIncomplete, recordSweepPage } from './sweep.ts';
 
 const ADAPTERS: Record<StoreId, StoreAdapter> = { s1, s2, s3 };
 
@@ -154,6 +154,7 @@ export interface SweepPageResult {
   saved: number;
   listEnded: boolean;
   roundDone: boolean;
+  incomplete: boolean;
   outOfStock: number;
 }
 
@@ -191,7 +192,7 @@ export function collectSweepPage(
         offers: r.offers,
         at: new Date().toISOString(),
       });
-      logAttempt(base, t0, { count: r.offers.length });
+      logAttempt(base, t0, { count: r.offers.length, ...(done.repeated && { err: new CategoryPaginationError('A página repetiu os anúncios já lidos.') }) });
       return { read: r.offers.length, ...done };
     } catch (err) {
       if (!didNotRun(err, signal)) logAttempt(base, t0, { count: 0, err });
@@ -199,7 +200,8 @@ export function collectSweepPage(
       if (err instanceof BlockedError) {
         console.warn(`[${store}] bloqueio (${err.reason}): ${err.message}`);
         registerBlock(store, err.reason);
-      } else recordSweepFailure(getDb(), store, category, new Date().toISOString());
+      } else if (err instanceof CategoryPaginationError) recordSweepIncomplete(getDb(), store, category, new Date().toISOString());
+      else recordSweepFailure(getDb(), store, category, new Date().toISOString());
       throw err;
     }
   });
@@ -285,7 +287,7 @@ export function probeSweepPage(
 export function previewSweep(store: StoreId, category: CategoryId, signal: AbortSignal, path = 0) {
   const paths = sweepPaths(store, category);
   if (!ADAPTERS[store].sweepPage || !paths[path]) return Promise.resolve(null);
-  return withStore(store, signal, () => ADAPTERS[store].sweepPage!({ category, url: storeConfig(store).url + paths[path], page: 1, signal }), { priority: true });
+  return withStore(store, signal, () => ADAPTERS[store].sweepPage!({ category, url: storeConfig(store).url + paths[path], page: 1, signal, fresh: true }), { priority: true });
 }
 
 /** Ofertas lidas antes de um bloqueio no meio da coleta. */

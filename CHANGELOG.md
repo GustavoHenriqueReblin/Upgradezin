@@ -4,6 +4,14 @@ Mudanças de cada versão. Versões no formato `MAIOR.MENOR.CORREÇÃO`: enquant
 
 ## [Não lançado]
 
+- A página do produto tem um topo compacto, ações alinhadas à esquerda, bloco de compra destacado e comparação de preços por loja. Ofertas esgotadas, produtos abertos e vendedores parceiros ficam em seções recolhíveis.
+- Os detalhes de cada anúncio em Produtos catalogados têm um link para a página pública do produto.
+
+- As abas Produtos e Fichas mostram o ID do produto em uma coluna própria e permitem filtrar pelo ID completo.
+
+- A rotina e a varredura da madrugada da S3 avançam pelo botão "Ver mais" da categoria. Voltas interrompidas, com páginas repetidas ou que batem no teto aparecem como incompletas na Cobertura.
+- O histórico guarda a primeira leitura de preço de cada dia e todas as mudanças. O gráfico deixa lacunas entre dias sem registro e para na última leitura de cada anúncio.
+
 - A busca ao vivo usa a página salva em Lojas quando o pedido é pelo nome de qualquer categoria. Termos específicos, como AMD Radeon, usam a busca da loja. Se um filtro do formulário redirecionar para uma listagem, o site consulta os caminhos salvos e aplica o filtro aos resultados.
 
 - O sino do cabeçalho permite excluir cada notificação e continuar acompanhando o preço do produto.
