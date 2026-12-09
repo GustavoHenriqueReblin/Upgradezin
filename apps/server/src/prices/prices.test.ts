@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Offer } from '@upgradezin/shared';
 import { openDb } from '../db/db.ts';
 import { withStore } from '../pace.ts';
-import { hasListing, listingBrands, markOutOfStock, matchingListings, priceHistory, saveCollection, titleMatches } from './prices.ts';
+import { hasListing, listingBrands, markOutOfStock, matchingListings, previewPrices, priceHistory, saveCollection, titleMatches } from './prices.ts';
 
 const offer = (sku: string, priceCash: number, patch: Partial<Offer> = {}): Offer => ({
   store: 's1',
@@ -36,11 +36,35 @@ describe('preços no banco', () => {
     save('2026-11-20T04:00:00.000Z', offer('1', 380, { coupon: { code: 'X', percent: 10 }, inStock: false }));
     expect(priceHistory(db, 's1', '1')).toEqual([
       { at: '2026-11-19T01:00:00.000Z', priceCash: 400, effectiveCash: 400, inStock: true },
-      { at: '2026-11-19T03:00:00.000Z', priceCash: 400, effectiveCash: 360, inStock: true },
-      { at: '2026-11-19T04:00:00.000Z', priceCash: 380, effectiveCash: 342, inStock: true },
-      { at: '2026-11-19T05:00:00.000Z', priceCash: 380, effectiveCash: 342, inStock: false },
-      { at: '2026-11-20T04:00:00.000Z', priceCash: 380, effectiveCash: 342, inStock: false },
+      { at: '2026-11-19T03:00:00.000Z', priceCash: 400, effectiveCash: 360, inStock: true, coupon: { code: 'X', percent: 10 } },
+      { at: '2026-11-19T04:00:00.000Z', priceCash: 380, effectiveCash: 342, inStock: true, coupon: { code: 'X', percent: 10 } },
+      { at: '2026-11-19T05:00:00.000Z', priceCash: 380, effectiveCash: 342, inStock: false, coupon: { code: 'X', percent: 10 } },
+      { at: '2026-11-20T04:00:00.000Z', priceCash: 380, effectiveCash: 342, inStock: false, coupon: { code: 'X', percent: 10 } },
     ]);
+  });
+
+  it('guarda o salto para auditoria e só publica o novo preço se a varredura repetir a leitura', () => {
+    const { db } = setup();
+    const at = (hour: string) => `2026-12-03T${hour}:00.000Z`;
+    const save = (hour: string, price: number, confirmJumps = true, patch: Partial<Offer> = {}) =>
+      saveCollection(db, { store: 's1', category: 'psu', offers: [offer('1', price, patch)], at: at(hour), confirmJumps });
+    save('10:00', 2000);
+    expect(previewPrices(db, 's1', [offer('1', 1400)])).toEqual([]);
+    expect(save('11:00', 1400, false)).toEqual([]);
+    expect(save('11:01', 1400, false)).toEqual([]);
+    expect(markOutOfStock(db, 's1', 'psu', at('11:00'), at('11:02'))).toBe(0);
+    expect(priceHistory(db, 's1', '1').map((p) => p.priceCash)).toEqual([2000]);
+    expect(save('12:00', 2000)).toHaveLength(1);
+    expect(save('13:00', 1300)).toEqual([]);
+    expect(save('13:00', 1300)).toEqual([]);
+    expect(save('14:00', 1300)).toHaveLength(1);
+    expect(save('15:00', 800, true, { promo: { left: 1 } })).toHaveLength(1);
+    expect(priceHistory(db, 's1', '1').map((p) => p.priceCash)).toEqual([2000, 1300, 800]);
+    expect(db.prepare("SELECT json_extract(offer, '$.priceCash') AS price, status FROM price_checks ORDER BY at").all()).toEqual([
+      { price: 1400, status: 'discarded' },
+      { price: 1300, status: 'confirmed' },
+    ]);
+    db.close();
   });
 
   it('guarda o código de barras e o part number que a loja mostra', () => {

@@ -740,6 +740,23 @@ describe('web: formatos reais que o leitor perdia (fichas "precisam de você", n
   const read = (category: Parameters<typeof parseWebReply>[0], fields: Record<string, unknown>, question?: string) =>
     parseWebReply(category, JSON.stringify({ produto: 'X', ...fields, confianca: 'alta' }), question)?.values ?? {};
 
+  it('faz uma pergunta direta para uma lacuna de GPU e busca as medidas da variante exata', () => {
+    const title = 'Placa de Video Leadertech GeForce GT610 Low Profile, 2GB, DDR3, 64-bit, PV-LT-GT610LP-2G-D3';
+    const first = webPrompt('gpu', title, ['lengthMm'], { model: 'GT610LP-2GD3' });
+    expect(first).toMatch(/^Comprimento físico em mm .*PV-LT-GT610LP-2G-D3.*qual é\?/);
+    expect(first).toContain('Ignore medidas da caixa.');
+    expect(first).toContain('"comprimento_mm":null');
+    expect(first).not.toContain('system power requirement');
+    expect(webPrompt('gpu', title, ['lengthMm'], {}, true)).toContain('consulta em inglês com o código exato');
+    expect(webPrompt('gpu', title, ['psuW', 'powerConnectors'])).toContain('Ignore o consumo da placa.');
+  });
+
+  it('aceita memória e arquiteturas de placas antigas sem confundir DDR4 e GDDR', () => {
+    expect(read('gpu', { tipo_memoria: 'DDR3', arquitetura: 'Fermi', consumo_w: 19 })).toEqual({ memType: 'GDDR3', architecture: 'Fermi', tdpW: 19 });
+    expect(read('gpu', { tipo_memoria: 'DDR4', arquitetura: 'Maxwell' })).toEqual({ memType: 'DDR4', architecture: 'Maxwell' });
+    expect(read('gpu', { tipo_memoria: 'HBM2', arquitetura: 'Vega' })).toEqual({ memType: 'HBM2', architecture: 'Vega' });
+  });
+
   it('número onde a opção é "4.0": PCIe do M.2 e do slot x16, geração do SSD', () => {
     expect(read('motherboard', { m2_pcie_versao: 5, pcie_x16_versao: '4' })).toEqual({ m2Pcie: '5.0', pcieX16: '4.0' });
     expect(read('ssd', { geracao_pcie: 4 })).toEqual({ pcieGen: '4.0' });
@@ -795,9 +812,30 @@ it('web: placa de vídeo, processador e SSD buscam no TechPowerUp o que o fabric
   // Cooler sem TDP oficial (Noctua): as análises do TechPowerUp dizem quanto ele dissipa.
   const cooler = webPrompt('cooler', 'Water Cooler Noctua NL-LC1-36, 360mm, PWM', ['tdpW']);
   expect(cooler).toContain('por análises (TechPowerUp) e fichas técnicas de lojas.');
-  expect(cooler).toContain('quantos watts as análises mostram que ele dissipa (o menor, se for faixa)');
+  expect(cooler).toContain('medida em watts sob carga sustentada');
+  expect(cooler).toContain('use o menor valor quando a fonte publicar uma faixa');
+  expect(cooler).toContain('NSPR');
   expect(parseWebReply('cooler', JSON.stringify({ produto: 'X', tdp_w: '250 a 300', confianca: 'alta' }))?.values).toEqual({ tdpW: 250 });
   expect(webPrompt('case', 'Gabinete ABKO G31 Omegaforce', ['fansMax'])).toContain('pelo site do fabricante ou, no que ele não divulgar, por fichas técnicas de lojas e análises.');
+});
+
+it('web: usa o código do kit nos perfis de memória e interpreta negativas explícitas', () => {
+  const title = 'Memória Ram Kingston Fury Beast Ddr5 64gb (4x16gb) 6000mhz RGB - Branco (kf560c40bwak4-64)';
+  expect(webProductName(title)).toContain('kf560c40bwak4-64');
+  const q = webPrompt('ram', title, ['xmp', 'expo']);
+  expect(q).toContain('SPD Profiles');
+  expect(q).toContain('perfil XMP não prova EXPO');
+  const response = '{"produto":"KF560C40BWAK4-64","xmp":"Intel XMP 3.0","expo":"AMD EXPO: not supported","confianca":"alta"}';
+  expect(parseWebReply('ram', response, q)?.values).toEqual({ xmp: true, expo: false });
+  expect(parseWebReply('ram', '{"produto":"Kit DDR4","xmp":"Sem Intel XMP","confianca":"alta"}')?.values).toEqual({ xmp: false });
+});
+
+it('web: procura DRAM dedicada separada de HMB e lê a geração PCIe da ficha do SSD', () => {
+  const q = webPrompt('ssd', 'SSD Corsair MP700 Pro, 4TB, CSSD-F4000GBMP700PRO', ['pcieGen', 'dram']);
+  expect(q).toContain('HMB usa memória do computador');
+  expect(q).toContain('CSSD-F4000GBMP700PRO');
+  const response = '{"produto":"CSSD-F4000GBMP700PRO","geracao_pcie":"PCIe Gen5 x4","cache_dram":null,"confianca":"alta"}';
+  expect(parseWebReply('ssd', response, q)?.values).toEqual({ pcieGen: '5.0' });
 });
 
 it('web: do código completo do chip fica o do chip ("GB206-250-A1", "Navi 44 XT")', () => {
@@ -845,7 +883,7 @@ it('web: segunda tentativa de um campo só, com a pergunta direta e o JSON no fi
   expect(q).toContain('qual é? Busque no site do fabricante, no TechPowerUp, em análises e em fichas técnicas de lojas.');
   expect(q).toContain('Responda em uma frase e termine com este JSON preenchido, válido: {"produto":');
   expect(q).not.toContain('SOMENTE O JSON');
-  expect(webPrompt('ram', 'Memória X 16GB', ['xmp'], {}, true)).toContain('XMP da memória');
+  expect(webPrompt('ram', 'Memória X 16GB', ['xmp'], {}, true)).toContain('Intel XMP gravado de fábrica da memória');
   expect(webPrompt('ram', 'Memória X 16GB', ['xmp'], {}, true)).toContain('tem ou não?');
   // Resposta em texto com o JSON no fim: o leitor acha o JSON.
   expect(parseWebReply('cooler', 'Segundo análises, ele dissipa 250 a 300 W. {"produto":"X","tdp_w":250,"confianca":"media"}', q)?.values).toEqual({ tdpW: 250 });

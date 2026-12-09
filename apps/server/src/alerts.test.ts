@@ -47,7 +47,7 @@ describe('alertas de preço no servidor', () => {
       db.exec("INSERT INTO accounts (id, google_sub, email, name) VALUES (1, 'sub', 'p@example.com', 'P')");
       db.exec("INSERT INTO notifications VALUES (42, 1, 'gpu:1', 'gpu', 'Placa', 'target', 1750, 1800, 1000, 2000)");
       const before = db.prepare('SELECT * FROM notifications').all();
-      expect(migrate(db)).toEqual([22]);
+      expect(migrate(db)).toEqual([22, 23]);
       expect(db.prepare('SELECT * FROM notifications').all()).toEqual(before);
     } finally {
       db.close();

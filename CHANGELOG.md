@@ -4,6 +4,10 @@ Mudanças de cada versão. Versões no formato `MAIOR.MENOR.CORREÇÃO`: enquant
 
 ## [Não lançado]
 
+- O histórico mostra separadamente o preço à vista e o desconto do cupom, com hora e promoção na leitura. Saltos de pelo menos R$ 500 e 20%, entre ofertas em estoque sem mudança de promoção, só entram no preço e nos alertas após confirmação na varredura.
+
+- A busca na web usa o código exato da variante e termos de datasheet para alimentação e medidas de placas de vídeo, perfis XMP/EXPO, NAND, DRAM, geração PCIe e durabilidade de SSDs. Diferencia capacidade térmica de pontuação de cooler. O leitor recupera formatos antes rejeitados e as lacunas que seguem abertas voltam à fila na atualização.
+
 - A página do produto tem um topo compacto, ações alinhadas à esquerda, bloco de compra destacado e comparação de preços por loja. Ofertas esgotadas, produtos abertos e vendedores parceiros ficam em seções recolhíveis.
 - Os detalhes de cada anúncio em Produtos catalogados têm um link para a página pública do produto.
 

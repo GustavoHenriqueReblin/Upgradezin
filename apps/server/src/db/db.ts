@@ -374,6 +374,17 @@ const MIGRATIONS: (string | Rebuild | ((db: Db) => void))[] = [
   ALTER TABLE notifications_new RENAME TO notifications;
   CREATE INDEX notifications_account ON notifications (account_id, id);
   `,
+  // Leituras com salto de preço ainda não confirmado. O JSON preserva o que a loja retornou.
+  `
+  CREATE TABLE price_checks (
+    listing_id INTEGER NOT NULL REFERENCES listings (id) ON DELETE CASCADE,
+    at TEXT NOT NULL,
+    offer TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'discarded')),
+    PRIMARY KEY (listing_id, at)
+  );
+  CREATE UNIQUE INDEX price_checks_pending ON price_checks (listing_id) WHERE status = 'pending';
+  `,
 ];
 
 export type Db = DatabaseSync;

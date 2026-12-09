@@ -186,8 +186,11 @@ describe('busca na web: fila, resposta e o que entra na ficha', () => {
     expect(after!.needsHuman).toBe(true);
     // Um campo que a web respondeu fica; a pergunta mudou: os sem valor voltam à fila uma vez (e só uma).
     db.prepare(`INSERT INTO sheet_web (product_key, field, category, title, question, answer, value, status, store, asked_at) VALUES (?, 'chip', 'gpu', 't', 'q', '{}', '"GM107"', 'ok', 's1', '2026-11-25')`).run(before!.key);
+    // A página da loja já informou a memória. O null antigo da web não representa uma lacuna atual.
+    expect(after!.values.vramGb).toBe(4);
+    insert.run(before!.key, 'vramGb');
     expect(requeueHumanReview(db, Date.now(), true)).toBe(1);
-    expect(db.prepare('SELECT field FROM sheet_web WHERE product_key = ?').all(before!.key)).toEqual([{ field: 'chip' }]);
+    expect(db.prepare('SELECT field FROM sheet_web WHERE product_key = ? ORDER BY field').all(before!.key)).toEqual([{ field: 'chip' }, { field: 'vramGb' }]);
     expect(webQueue(db).map((q) => q.key)).toContain(before!.key);
     expect(requeueHumanReview(db)).toBe(0); // a mesma versão: não repete
     db.close();

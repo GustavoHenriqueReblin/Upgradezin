@@ -356,6 +356,8 @@ export interface PricePoint {
   /** À vista com cupom. */
   effectiveCash: number;
   inStock: boolean;
+  coupon?: Coupon;
+  promo?: Offer['promo'];
 }
 
 /** Histórico de um anúncio (GET /api/prices/history). */

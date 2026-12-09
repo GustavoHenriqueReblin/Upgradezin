@@ -17,13 +17,45 @@ interface LastPoint {
   promo: string | null;
   in_stock: number;
 }
+interface HistoryRow extends LastPoint {
+  effective_cash: number;
+}
+
+const CHECK_WINDOW_MS = 24 * 3_600_000;
+
+function unexplainedJump(previous: Offer, next: Offer): boolean {
+  if (!previous.inStock || !next.inStock || previous.priceCash <= 0) return false;
+  const delta = Math.abs(next.priceCash - previous.priceCash);
+  return delta >= 500 && delta / previous.priceCash >= 0.2 &&
+    JSON.stringify(previous.promo) === JSON.stringify(next.promo);
+}
+
+/** A busca transmite páginas antes de gravá-las. Mantém o salto fora dessa prévia também. */
+export function previewPrices(db: Db, store: StoreId, offers: Offer[]): Offer[] {
+  const find = db.prepare('SELECT offer FROM listings WHERE store = ? AND store_sku = ?');
+  return offers.filter((offer) => {
+    const row = find.get(store, offer.storeSku) as { offer: string } | undefined;
+    return !row || !unexplainedJump(JSON.parse(row.offer) as Offer, offer);
+  });
+}
 
 /**
  * Grava o primeiro preço visto no dia e qualquer mudança de preço, cupom, oferta ou estoque.
  */
-export function saveCollection(db: Db, run: { store: StoreId; category: CategoryId; offers: Offer[]; at: string }): void {
+export function saveCollection(db: Db, run: {
+  store: StoreId;
+  category: CategoryId;
+  offers: Offer[];
+  at: string;
+  confirmJumps?: boolean;
+  sweepStartedAt?: string;
+}): Offer[] {
   const { store, category, offers, at } = run;
-  const findListing = db.prepare('SELECT id FROM listings WHERE store = ? AND store_sku = ?');
+  const findListing = db.prepare('SELECT id, offer FROM listings WHERE store = ? AND store_sku = ?');
+  const pending = db.prepare("SELECT at, offer FROM price_checks WHERE listing_id = ? AND status = 'pending'");
+  const resolveCheck = db.prepare("UPDATE price_checks SET status = ? WHERE listing_id = ? AND status = 'pending'");
+  const queueCheck = db.prepare("INSERT OR IGNORE INTO price_checks VALUES (?, ?, ?, 'pending')");
+  const accepted: Offer[] = [];
   const insListing = db.prepare(`
     INSERT INTO listings (store, store_sku, category, title, url, model_key, ean, mpn, offer, first_seen_at, last_seen_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -43,7 +75,27 @@ export function saveCollection(db: Db, run: { store: StoreId; category: Category
   try {
     for (const o of offers) {
       const json = JSON.stringify(o);
-      let id = (findListing.get(store, o.storeSku) as { id: number } | undefined)?.id;
+      const current = findListing.get(store, o.storeSku) as { id: number; offer: string } | undefined;
+      let id = current?.id;
+      if (current) {
+        const check = pending.get(current.id) as { at: string; offer: string } | undefined;
+        if (check && check.at > at) continue;
+        if (unexplainedJump(JSON.parse(current.offer) as Offer, o)) {
+          const age = check ? Date.parse(at) - Date.parse(check.at) : 0;
+          const samePrice = check && (JSON.parse(check.offer) as Offer).priceCash === o.priceCash;
+          const fromEarlierSweep = !run.sweepStartedAt || (check && check.at < run.sweepStartedAt);
+          if (!(run.confirmJumps !== false && samePrice && fromEarlierSweep && age > 0 && age <= CHECK_WINDOW_MS)) {
+            if (!check || (age > 0 && (!samePrice || age > CHECK_WINDOW_MS))) {
+              resolveCheck.run('discarded', current.id);
+              queueCheck.run(current.id, at, json);
+            }
+            continue;
+          }
+          resolveCheck.run('confirmed', current.id);
+        } else if (check) {
+          resolveCheck.run('discarded', current.id);
+        }
+      }
       if (id === undefined) {
         const r = insListing.run(store, o.storeSku, category, o.title, o.url, o.modelKey, o.ean ?? null, o.mpn ?? null, json, at, at);
         id = Number(r.lastInsertRowid);
@@ -69,6 +121,7 @@ export function saveCollection(db: Db, run: { store: StoreId; category: Category
         prev.promo !== point.promo ||
         prev.in_stock !== point.in_stock;
       if (changed) insPoint.run(id, at, point.price_cash, point.price_card, effectiveCash(o), point.coupon, point.promo, point.in_stock);
+      accepted.push(o);
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -76,7 +129,8 @@ export function saveCollection(db: Db, run: { store: StoreId; category: Category
     throw err;
   }
   // Telas abertas com essa categoria recebem a lista nova da loja (GET /api/watch).
-  if (offers.length) emitCollected({ store, category, at });
+  if (accepted.length) emitCollected({ store, category, at });
+  return accepted;
 }
 
 /** O anúncio já está no banco (a rotina só cria anúncio novo para o que está em estoque). */
@@ -92,8 +146,9 @@ export function hasListing(db: Db, store: StoreId, sku: string): boolean {
  */
 export function markOutOfStock(db: Db, store: StoreId, category: CategoryId, seenBefore: string, at: string): number {
   const rows = db
-    .prepare(`SELECT id, offer FROM listings WHERE store = ? AND category = ? AND last_seen_at < ? AND json_extract(offer, '$.inStock') = 1`)
-    .all(store, category, seenBefore) as { id: number; offer: string }[];
+    .prepare(`SELECT id, offer FROM listings WHERE store = ? AND category = ? AND last_seen_at < ? AND json_extract(offer, '$.inStock') = 1
+      AND NOT EXISTS (SELECT 1 FROM price_checks c WHERE c.listing_id = listings.id AND c.status = 'pending' AND c.at >= ?)`)
+    .all(store, category, seenBefore, seenBefore) as { id: number; offer: string }[];
   if (!rows.length) return 0;
   const upd = db.prepare('UPDATE listings SET offer = ? WHERE id = ?');
   const insPoint = db.prepare(`
@@ -181,15 +236,17 @@ export function listingBrands(db: Db, category: CategoryId, seenSince: string): 
 export function priceHistory(db: Db, store: StoreId, sku: string): PricePoint[] {
   const rows = db
     .prepare(`
-      SELECT p.at, p.price_cash, p.price_card, p.effective_cash, p.in_stock FROM price_points p
+      SELECT p.at, p.price_cash, p.price_card, p.effective_cash, p.in_stock, p.coupon, p.promo FROM price_points p
       JOIN listings l ON l.id = p.listing_id WHERE l.store = ? AND l.store_sku = ? ORDER BY p.at`)
-    .all(store, sku) as { at: string; price_cash: number; price_card: number | null; effective_cash: number; in_stock: number }[];
+    .all(store, sku) as unknown as HistoryRow[];
   return rows.map((r) => ({
     at: r.at,
     priceCash: r.price_cash,
     ...(r.price_card !== null ? { priceCard: r.price_card } : {}),
     effectiveCash: r.effective_cash,
     inStock: !!r.in_stock,
+    ...(r.coupon && { coupon: JSON.parse(r.coupon) as Offer['coupon'] }),
+    ...(r.promo && { promo: JSON.parse(r.promo) as Offer['promo'] }),
   }));
 }
 

@@ -1,12 +1,12 @@
 import { trackActivity, useActivityView } from '../activity.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { priceHistoryDay, type ListingHistory, type Offer, type StoreId } from '@upgradezin/shared';
+import { priceHistoryDay, type ListingHistory, type Offer, type PricePoint, type StoreId } from '@upgradezin/shared';
 import { brl } from '../format.ts';
 import { storeName } from '../stores.ts';
 
 /**
- * Histórico por loja, à vista com cupom. A linha liga os registros de dias consecutivos.
+ * Histórico por loja, com o preço à vista e o desconto quando havia cupom. A linha liga os registros de dias consecutivos.
  * Trecho tracejado indica sem estoque. "Ver tabela" lista os registros.
  */
 
@@ -26,8 +26,9 @@ const GONE_AFTER = 2 * DAY;
 
 interface Series {
   store: StoreId;
+  sku: string;
   /** Trechos [início, fim) com preço e estoque. */
-  steps: { from: number; to: number; price: number; inStock: boolean }[];
+  steps: (PricePoint & { from: number; to: number; price: number })[];
 }
 
 export function toSeries(h: ListingHistory): Series | null {
@@ -38,15 +39,17 @@ export function toSeries(h: ListingHistory): Series | null {
     const from = Date.parse(p.at);
     const next = i + 1 < points.length ? Date.parse(points[i + 1]!.at) : from;
     const to = priceHistoryDay(next) - priceHistoryDay(from) <= 1 ? next : from;
-    return { from, to, price: p.effectiveCash, inStock: p.inStock };
+    return { ...p, from, to, price: p.effectiveCash };
   });
-  return { store: h.store, steps };
+  return { store: h.store, sku: h.sku, steps };
 }
 
 const valueAt = (s: Series, t: number) => s.steps.findLast((x) => t >= x.from && t <= x.to);
 
 const day = (t: number) => new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' });
 const dayFull = (t: number) => new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' });
+
+const time = (at: string) => new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
 
 /** Histórico em janela (botão do card da busca). */
 export function PriceHistory({ title, offers, onClose }: { title: string; offers: Offer[]; onClose: () => void }) {
@@ -149,7 +152,7 @@ export function PriceHistoryBody({ offers }: { offers: Offer[] }) {
             ))}
             <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-600 dark:text-zinc-300">
               {series.map((s) => (
-                <span key={s.store} className="flex items-center gap-1.5">
+                <span key={s.store + ':' + s.sku} className="flex items-center gap-1.5">
                   <span className="h-0.5 w-4 rounded" style={{ backgroundColor: SERIES_VAR[s.store] }} />
                   {storeName(s.store)}
                 </span>
@@ -162,7 +165,7 @@ export function PriceHistoryBody({ offers }: { offers: Offer[] }) {
             : <p className="py-10 text-center text-sm text-zinc-500">Nenhum preço registrado neste período.</p>}
 
           <div className="mt-3 flex items-center justify-between text-xs text-zinc-500">
-            <span>À vista com cupom. Tracejado indica falta de estoque. Espaços na linha indicam períodos sem registro. Primeiro registro em {dayFull(first)}.</span>
+            <span>À vista em linha contínua, com cupom em pontilhado. Tracejado indica falta de estoque. Espaços indicam dias sem registro. Primeiro registro em {dayFull(first)}.</span>
             <button onClick={() => {
               if (!table) trackActivity({ screen: 'prices', action: 'priceTable', product: offers[0]?.productKey });
               setTable(!table);
@@ -203,7 +206,7 @@ function Chart({ series, x0, x1 }: { series: Series[]; x0: number; x1: number })
   }, []);
 
   // Faixa de preço do período (com o preço que já valia no começo), com folga em cima e embaixo.
-  const visible = series.flatMap((s) => s.steps.filter((x) => x.to >= x0).map((x) => x.price));
+  const visible = series.flatMap((s) => s.steps.filter((x) => x.to >= x0).flatMap((x) => [x.priceCash, x.price]));
   let lo = Math.min(...visible);
   let hi = Math.max(...visible);
   if (hi - lo < 1) {
@@ -227,7 +230,7 @@ function Chart({ series, x0, x1 }: { series: Series[]; x0: number; x1: number })
   const ends = series
     .map((s) => {
       const last = s.steps[s.steps.length - 1]!;
-      return { store: s.store, y: Y(last.price), x: X(last.to) };
+      return { store: s.store, sku: s.sku, y: Y(last.priceCash), x: X(last.to) };
     })
     .sort((a, b) => a.y - b.y);
   for (let i = 1; i < ends.length; i++) if (ends[i]!.y - ends[i - 1]!.y < 14) ends[i]!.y = ends[i - 1]!.y + 14;
@@ -238,7 +241,10 @@ function Chart({ series, x0, x1 }: { series: Series[]; x0: number; x1: number })
     if (px < M.left || px > M.left + iw) return setHover(null);
     setHover(x0 + ((px - M.left) / iw) * span);
   };
-  const tip = hover !== null ? series.map((s) => ({ store: s.store, v: valueAt(s, hover) })).filter((x) => x.v) : [];
+  const tip = hover !== null ? series.flatMap((s) => {
+    const v = valueAt(s, hover);
+    return v ? [{ store: s.store, sku: s.sku, v }] : [];
+  }) : [];
 
   return (
     <div ref={ref} className="relative">
@@ -262,28 +268,23 @@ function Chart({ series, x0, x1 }: { series: Series[]; x0: number; x1: number })
             .filter((x) => x.to >= x0)
             .map((x, i, arr) => {
               const next = arr[i + 1];
-              // Degrau: horizontal até a próxima mudança, depois vertical até o novo preço.
-              const d = `M${X(x.from)},${Y(x.price)}H${X(x.to)}${next?.from === x.to ? `V${Y(next.price)}` : ''}`;
-              if (x.from === x.to) {
-                return <circle key={`${s.store}-${i}`} cx={X(x.from)} cy={Y(x.price)} r={3} stroke={SERIES_VAR[s.store]} fill={x.inStock ? SERIES_VAR[s.store] : 'none'} />;
-              }
-              return (
-                <path
-                  key={`${s.store}-${i}`}
-                  d={d}
-                  fill="none"
-                  stroke={SERIES_VAR[s.store]}
-                  strokeWidth={2}
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                  strokeDasharray={x.inStock ? undefined : '4 4'}
-                />
-              );
+              const color = SERIES_VAR[s.store];
+              const segment = (price: number, nextPrice: number | undefined, dash?: string) => {
+                if (x.from === x.to) {
+                  return <circle cx={X(x.from)} cy={Y(price)} r={3} stroke={color} fill={x.inStock && !dash ? color : 'none'} />;
+                }
+                const d = `M${X(x.from)},${Y(price)}H${X(x.to)}${next?.from === x.to && nextPrice !== undefined ? `V${Y(nextPrice)}` : ''}`;
+                return <path d={d} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" strokeDasharray={dash} />;
+              };
+              return <g key={s.store + ':' + s.sku + ':' + i}>
+                {segment(x.priceCash, next?.priceCash, x.inStock ? undefined : '4 4')}
+                {x.inStock && x.price < x.priceCash && segment(x.price, next?.inStock && next.price < next.priceCash ? next.price : undefined, '1 4')}
+              </g>;
             }),
         )}
 
         {ends.map((e) => (
-          <text key={e.store} x={Math.min(e.x, M.left + iw) + 8} y={e.y} dy="0.32em" fontSize={11} fill="currentColor" className="text-zinc-600 dark:text-zinc-300">
+          <text key={e.store + ':' + e.sku} x={Math.min(e.x, M.left + iw) + 8} y={e.y} dy="0.32em" fontSize={11} fill="currentColor" className="text-zinc-600 dark:text-zinc-300">
             {storeName(e.store)}
           </text>
         ))}
@@ -292,7 +293,7 @@ function Chart({ series, x0, x1 }: { series: Series[]; x0: number; x1: number })
           <g pointerEvents="none">
             <line x1={X(hover)} x2={X(hover)} y1={M.top} y2={M.top + ih} stroke="var(--viz-axis)" strokeDasharray="2 3" />
             {tip.map((t) => (
-              <circle key={t.store} cx={X(hover)} cy={Y(t.v!.price)} r={4.5} fill={SERIES_VAR[t.store]} stroke="var(--viz-surface)" strokeWidth={2} />
+              <circle key={t.store + ':' + t.sku} cx={X(hover)} cy={Y(t.v.priceCash)} r={4.5} fill={SERIES_VAR[t.store]} stroke="var(--viz-surface)" strokeWidth={2} />
             ))}
           </g>
         )}
@@ -305,13 +306,20 @@ function Chart({ series, x0, x1 }: { series: Series[]; x0: number; x1: number })
         >
           <div className="mb-1 font-semibold">{dayFull(hover)}</div>
           {[...tip]
-            .sort((a, b) => a.v!.price - b.v!.price)
+            .sort((a, b) => a.v.price - b.v.price)
             .map((t) => (
-              <div key={t.store} className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: SERIES_VAR[t.store] }} />
-                <span className="text-zinc-600 dark:text-zinc-300">{storeName(t.store)}</span>
-                <span className="ml-auto pl-3 font-semibold tabular-nums">{brl(t.v!.price)}</span>
-                {!t.v!.inStock && <span className="text-red-500">esgotado</span>}
+              <div key={t.store + ':' + t.sku} className="mb-1">
+                <div className="flex items-center gap-2">
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: SERIES_VAR[t.store] }} />
+                  <span>{storeName(t.store)}</span>
+                  <span className="ml-auto pl-3 font-semibold tabular-nums">{brl(t.v.priceCash)} à vista</span>
+                </div>
+                <div className="pl-4 text-zinc-500">
+                  {day(t.v.from)} às {time(t.v.at)}
+                  {!t.v.inStock && ' · Esgotado'}
+                  {t.v.promo && ' · Promoção'}
+                  {t.v.price < t.v.priceCash && <> · {brl(t.v.price)} com cupom {t.v.coupon?.code}</>}
+                </div>
               </div>
             ))}
         </div>
@@ -332,7 +340,7 @@ function niceTicks(lo: number, hi: number, count: number): number[] {
 
 function HistoryTable({ data }: { data: ListingHistory[] }) {
   const rows = data
-    .flatMap((h) => h.points.map((p) => ({ ...p, store: h.store })))
+    .flatMap((h) => h.points.map((p) => ({ ...p, store: h.store, sku: h.sku })))
     .sort((a, b) => b.at.localeCompare(a.at));
   return (
     <div className="max-h-72 overflow-y-auto rounded-lg border border-zinc-200 dark:border-zinc-800">
@@ -341,16 +349,18 @@ function HistoryTable({ data }: { data: ListingHistory[] }) {
           <tr>
             <th className="px-3 py-2 font-medium">Data</th>
             <th className="px-3 py-2 font-medium">Loja</th>
-            <th className="px-3 py-2 text-right font-medium">À vista com cupom</th>
+            <th className="px-3 py-2 text-right font-medium">À vista</th>
+            <th className="px-3 py-2 text-right font-medium">Com cupom</th>
             <th className="px-3 py-2 font-medium">Estoque</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
           {rows.map((r) => (
-            <tr key={`${r.store}-${r.at}`}>
-              <td className="px-3 py-1.5 tabular-nums">{new Date(r.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
+            <tr key={r.store + ':' + r.sku + ':' + r.at}>
+              <td className="px-3 py-1.5 tabular-nums">{day(Date.parse(r.at)) + ' às ' + time(r.at) + (r.promo ? ' · Promoção' : '')}</td>
               <td className="px-3 py-1.5">{storeName(r.store)}</td>
-              <td className="px-3 py-1.5 text-right font-medium tabular-nums">{brl(r.effectiveCash)}</td>
+              <td className="px-3 py-1.5 text-right tabular-nums">{brl(r.priceCash)}</td>
+              <td className="px-3 py-1.5 text-right tabular-nums">{r.effectiveCash < r.priceCash ? brl(r.effectiveCash) : '—'}</td>
               <td className="px-3 py-1.5">{r.inStock ? 'Sim' : <span className="text-red-500">Esgotado</span>}</td>
             </tr>
           ))}

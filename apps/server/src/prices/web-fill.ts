@@ -377,12 +377,20 @@ export function requeueHumanReview(db: Db, now = Date.now(), force = false): num
   const stamp = String(WEB_PROMPT_VERSION);
   if (!force && getMeta(ready(db), 'web-prompt') === stamp) return 0;
   const since = webSince(now);
-  const unanswered = db.prepare('DELETE FROM sheet_web WHERE product_key = ? AND value IS NULL');
+  const unanswered = db.prepare('DELETE FROM sheet_web WHERE product_key = ? AND field = ? AND value IS NULL');
   let products = 0;
   db.exec('BEGIN');
   try {
     for (const category of ENABLED_CATEGORIES) {
-      for (const p of catalogProducts(db, category, since)) if (!p.completedManually && Number(unanswered.run(p.key).changes) > 0) products++;
+      const askable = new Set(webKeys(category).map((key) => key.field));
+      for (const p of catalogProducts(db, category, since)) {
+        if (p.completedManually) continue;
+        let removed = 0;
+        for (const field of new Set([...p.missing, ...p.gaps])) {
+          if (askable.has(field)) removed += Number(unanswered.run(p.key, field).changes);
+        }
+        if (removed) products++;
+      }
     }
     setMeta(db, 'web-prompt', stamp);
     db.exec('COMMIT');

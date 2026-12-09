@@ -9,7 +9,7 @@ import { getDb } from '../db/instance.ts';
 import { BlockedError, PageLimitError, pageLimitUntil, registerBlock, withStore } from '../pace.ts';
 import { storeConfig, sweepPaths } from '../stores.ts';
 import { recordAttempt, type NewAttempt } from './attempts.ts';
-import { hasListing, saveCollection } from './prices.ts';
+import { hasListing, previewPrices, saveCollection } from './prices.ts';
 import { clearPageError } from './page-errors.ts';
 import { savePage } from './sheets.ts';
 import { recordSweepFailure, recordSweepIncomplete, recordSweepPage } from './sweep.ts';
@@ -88,23 +88,25 @@ export function collectText(store: StoreId, category: CategoryId, text: string, 
         maxPages: hooks.productSkus ? 1 : config.SEARCH_MAX_PAGES,
         onPage: (info) => {
           pages.push(...matching(info.offers));
-          hooks.onPage?.(info);
+          if (hooks.onPage) hooks.onPage({ ...info, offers: previewPrices(getDb(), store, info.offers) });
         },
         onNeedsHuman: hooks.onNeedsHuman,
       }));
-      saveCollection(getDb(), { store, category, offers, at: new Date().toISOString() });
+      const accepted = saveCollection(getDb(), { store, category, offers, at: new Date().toISOString(), confirmJumps: false });
       logAttempt(base, t0, { count: offers.length });
-      return offers;
+      return accepted;
     } catch (err) {
       if (!didNotRun(err, signal)) logAttempt(base, t0, { count: pages.length, err });
       // Loja já em pausa: a consulta nem saiu (nada a gravar, nenhum bloqueio novo).
       if (signal.aborted || (err instanceof BlockedError && err.paused)) throw err;
-      if (pages.length) saveCollection(getDb(), { store, category, offers: pages, at: new Date().toISOString() });
+      const partial = pages.length
+        ? saveCollection(getDb(), { store, category, offers: pages, at: new Date().toISOString(), confirmJumps: false })
+        : pages;
       if (err instanceof BlockedError) {
         console.warn(`[${store}] bloqueio (${err.reason}): ${err.message}`);
         registerBlock(store, err.reason);
       }
-      throw Object.assign(err as object, { partial: pages });
+      throw Object.assign(err as object, { partial });
     }
   }, { priority: true });
   inflight.set(key, job);
@@ -126,9 +128,9 @@ export function collectSearchCategory(store: StoreId, category: CategoryId, path
     const base = { store, kind: 'sweep' as const, origin: 'search' as const, category, page: 1 };
     try {
       const { offers } = await ADAPTERS[store].sweepPage!({ category, url, page: 1, signal, fresh: true });
-      saveCategoryOffers(store, category, offers);
+      const accepted = saveCategoryOffers(store, category, offers);
       logAttempt(base, t0, { count: offers.length });
-      return offers;
+      return accepted;
     } catch (err) {
       if (!didNotRun(err, signal)) {
         logAttempt(base, t0, { count: 0, err });
@@ -145,7 +147,7 @@ export function collectSearchCategory(store: StoreId, category: CategoryId, path
 function saveCategoryOffers(store: StoreId, category: CategoryId, offers: Offer[]) {
   const db = getDb();
   const keep = offers.filter((o) => o.inStock || hasListing(db, store, o.storeSku));
-  saveCollection(db, { store, category, offers: keep, at: new Date().toISOString() });
+  return saveCollection(db, { store, category, offers: keep, at: new Date().toISOString(), confirmJumps: false });
 }
 
 export interface SweepPageResult {

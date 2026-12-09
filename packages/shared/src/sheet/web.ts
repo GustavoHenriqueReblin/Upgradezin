@@ -11,9 +11,9 @@ import { SHEET_FIELDS, type SheetField, type SheetValue, type SheetValues } from
  */
 
 /** Versão do leitor da resposta: mudou, o servidor relê as respostas guardadas (recupera o que o leitor antigo perdia). */
-export const WEB_PARSER_VERSION = 5;
+export const WEB_PARSER_VERSION = 7;
 /** Versão da pergunta: mudou, os produtos que ficaram para uma pessoa voltam à web uma vez (o servidor faz ao subir). */
-export const WEB_PROMPT_VERSION = 4;
+export const WEB_PROMPT_VERSION = 6;
 
 /** Uma chave do JSON de resposta. */
 export interface WebKey {
@@ -76,6 +76,11 @@ const NO = /^(n[aã]o( possui| tem)?|nenhum|sem|none|no)$/i;
 const btItem = (s: string) => (NO.test(s.trim()) ? 'Não' : s.match(/\d\.\d/)?.[0] ?? (/^\d$/.test(s.trim()) ? `${s.trim()}.0` : undefined));
 /** Fases do VRM: "14+2+1" (sem espaços; placas topo têm até 5 grupos, "20+1+2+1+1"). */
 const phases = (s: string) => s.replace(/\s/g, '').match(/^\d{1,2}(\+\d{1,2}){0,5}$/)?.[0];
+/** A ficha do SSD também pode informar apenas "Gen5 x4". */
+const pcieGeneration = (s: string) => {
+  const gen = s.trim().match(/^(?:(?:nvme\s+)?pci[ -]?(?:express|e)\s*)?(?:gen(?:eration)?\s*)?([345])(?:\.0)?(?:\s*[x×]\s*\d+)?$/i)?.[1];
+  return gen && `${gen}.0`;
+};
 /** Conectores de alimentação da placa de vídeo: "1x 8 pinos", "2x 8 pinos", "1x 16 pinos" ou "Não". */
 const powerItem = (s: string) => {
   if (NO.test(s.trim())) return 'Não';
@@ -146,17 +151,17 @@ const KEYS: Record<CategoryId, Record<string, Partial<WebKey> & { key: string }>
     chip: { key: 'chip' },
     silicon: { key: 'codigo_do_chip', item: siliconItem },
     vramGb: { key: 'vram_gb', min: 1, max: 48 },
-    memType: { key: 'tipo_memoria', options: opts('GDDR5', 'GDDR5X', 'GDDR6', 'GDDR6X', 'GDDR7') },
+    memType: { key: 'tipo_memoria', options: { ...opts('GDDR2', 'GDDR3', 'GDDR4', 'GDDR5', 'GDDR5X', 'GDDR6', 'GDDR6X', 'GDDR7', 'DDR4', 'HBM', 'HBM2', 'HBM2e'), ddr2: 'GDDR2', ddr3: 'GDDR3' } },
     busBits: { key: 'barramento_bits' },
     baseMhz: { key: 'clock_base_mhz', min: 300, max: 4000 },
     boostMhz: { key: 'clock_boost_mhz', min: 300, max: 4000 },
-    tdpW: { key: 'consumo_w', min: 20, max: 700 },
+    tdpW: { key: 'consumo_w', min: 10, max: 700 },
     psuW: { key: 'fonte_recomendada_w', min: 200, max: 1600 },
     lengthMm: { key: 'comprimento_mm', min: 100, max: 450 },
     pcie: { key: 'pcie' },
     power16Pin: { key: 'conector_16_pinos' },
     fans: { key: 'ventoinhas', min: 0, max: 4 },
-    architecture: { key: 'arquitetura', options: opts('Blackwell', 'Ada Lovelace', 'Ampere', 'Turing', 'Pascal', 'NVIDIA Kepler', 'RDNA 4', 'RDNA 3', 'RDNA 2', 'RDNA', 'Polaris', 'Battlemage', 'Alchemist') },
+    architecture: { key: 'arquitetura', options: { ...opts('Blackwell', 'Ada Lovelace', 'Ampere', 'Turing', 'Pascal', 'NVIDIA Kepler', 'Maxwell', 'Fermi', 'Tesla', 'RDNA 4', 'RDNA 3', 'RDNA 2', 'RDNA', 'Polaris', 'Vega', 'Battlemage', 'Alchemist'), kepler: 'NVIDIA Kepler' } },
     shaders: { key: 'nucleos_cuda_ou_stream', min: 16, max: 32768 },
     bandwidthGbs: { key: 'largura_banda_gbs' },
     powerConnectors: { key: 'conectores_alimentacao', item: powerItem },
@@ -177,7 +182,7 @@ const KEYS: Record<CategoryId, Record<string, Partial<WebKey> & { key: string }>
     interface: { key: 'interface', options: opts('SATA', 'NVMe PCIe 3.0', 'NVMe PCIe 4.0', 'NVMe PCIe 5.0') },
     readMbs: { key: 'leitura_mbs' },
     writeMbs: { key: 'gravacao_mbs' },
-    pcieGen: { key: 'geracao_pcie', options: opts('3.0', '4.0', '5.0', 'Não') },
+    pcieGen: { key: 'geracao_pcie', options: opts('3.0', '4.0', '5.0', 'Não'), item: pcieGeneration },
     nand: { key: 'tipo_nand', options: opts('SLC', 'MLC', 'TLC', 'QLC') },
     dram: { key: 'cache_dram', truthy: /dram|ddr|cache/i },
     tbw: { key: 'durabilidade_tbw' },
@@ -262,7 +267,8 @@ export function webProductName(title: string): string {
     .replace(/\s+/g, ' ')
     .trim();
   // Código do fabricante no fim ("RR-212A-20PD-R1"), se não estiver no começo.
-  const last = parts.length > at + 1 ? parts[parts.length - 1]!.replace(/\s*-?\s*open\s*box$/i, '') : '';
+  const trailingCode = title.match(/\(([a-z][a-z0-9-]*\d[a-z0-9]*-[a-z0-9-]+)\)\s*$/i)?.[1];
+  const last = trailingCode ?? (parts.length > at + 1 ? parts[parts.length - 1]!.replace(/\s*-?\s*open\s*box$/i, '') : '');
   const code = /^[A-Z0-9][A-Z0-9-]{5,}$/i.test(last) && /\d/.test(last) && !head.toLowerCase().includes(last.toLowerCase()) ? ` ${last}` : '';
   return `${head}${code}`.replace(/\s+/g, ' ').trim();
 }
@@ -292,6 +298,10 @@ const OTHER_SOURCES = ' ou, no que ele não divulgar, por fichas técnicas de lo
 
 /** Na pergunta direta, o rótulo curto da ficha vira uma frase ("Cooler até" -> "Altura máxima de cooler suportada"). */
 const ASK_AS: Record<string, string> = {
+  lengthMm: 'Comprimento físico em mm',
+  psuW: 'Potência mínima da fonte recomendada para o sistema em W',
+  powerConnectors: 'Quantidade e tipo de conectores de alimentação PCIe externos',
+  silicon: 'Código do chip gráfico (GPU die)',
   maxCoolerMm: 'Altura máxima de cooler suportada',
   maxGpuMm: 'Comprimento máximo de placa de vídeo suportado',
   fansMax: 'Quantidade máxima de ventoinhas suportadas',
@@ -308,8 +318,32 @@ const ASK_AS: Record<string, string> = {
   radiatorMm: 'Tamanho do radiador (mm)',
   tbw: 'Durabilidade (TBW)',
   dram: 'Cache DRAM',
+  nand: 'Tipo de NAND (TLC, QLC ou MLC)',
+  vrmPhases: 'Configuração de fases do VRM (Vcore, SoC e auxiliares)',
+  pcieGen: 'Geração PCI Express da interface do SSD',
+  xmp: 'Perfil Intel XMP gravado de fábrica',
+  expo: 'Perfil AMD EXPO gravado de fábrica',
   noiseDba: 'Ruído máximo (dBA)',
 };
+
+const FIELD_SEARCH_HINTS: Record<string, string> = {
+  lengthMm: 'Comprimento: busque por dimensões da placa, card size ou board length. Ignore medidas da caixa.',
+  psuW: 'Fonte: busque por recommended PSU ou system power requirement, em W. Ignore o consumo da placa.',
+  powerConnectors: 'Alimentação: busque por power input ou power connector. Se só usa energia do slot PCIe, responda "Não".',
+  silicon: 'Chip: busque pelo Graphics Processor no TechPowerUp. Confira VRAM, barramento e variante antes de usar o código.',
+  baseMhz: 'Clock base: procure base clock do núcleo. Ignore game clock e clock da memória.',
+  boostMhz: 'Sem boost: clock_boost_mhz igual ao clock_base_mhz.',
+  xmp: 'Busque no datasheet pelo código exato e por Intel XMP ou SPD Profiles. Preencha xmp com true ou false quando confirmado.',
+  expo: 'Confira AMD EXPO no datasheet do kit exato. Compatibilidade com Ryzen ou perfil XMP não prova EXPO.',
+  pcieGen: 'Leia a geração do próprio SSD, por exemplo PCIe Gen5 x4 significa 5.0.',
+  dram: 'Procure DRAM cache e DRAM-less. HMB usa memória do computador e não é DRAM dedicada.',
+  nand: 'Procure NAND flash da mesma capacidade e revisão. 3D NAND sozinho não define TLC ou QLC.',
+  tbw: 'Procure endurance ou total bytes written na tabela da capacidade exata.',
+  vrmPhases: 'Busque por power design ou power stages. Use a contagem anunciada de fases, sem confundir com amperagem.',
+  tdpW: 'Busque o TDP máximo suportado pela ficha do cooler ou a capacidade medida em watts sob carga sustentada. NSPR, potência da ventoinha e TDP nominal da CPU não medem essa capacidade.',
+};
+
+const GPU_BOARD_FIELDS = new Set(['lengthMm', 'psuW', 'powerConnectors', 'power16Pin', 'fans']);
 
 /**
  * O pedido: preencher as chaves selecionadas da categoria com as especificações do produto,
@@ -318,6 +352,13 @@ const ASK_AS: Record<string, string> = {
 export function webPrompt(category: CategoryId, title: string, fields?: readonly string[], known: SheetValues = {}, single = false): string {
   const name = webProductName(title);
   const keys = webKeys(category).filter((key) => !fields || fields.includes(key.field));
+  const fieldSearch = fields
+    ? [
+      category === 'gpu' && keys.some((k) => GPU_BOARD_FIELDS.has(k.field))
+        ? 'Para dados da placa, confirme marca e código do anúncio. Consulte a variante exata em fichas de lojas e análises se o fabricante omitir o dado.' : '',
+      ...keys.filter((k) => k.field !== 'tdpW' || category === 'cooler').map((k) => FIELD_SEARCH_HINTS[k.field]),
+    ].filter(Boolean).join(' ')
+    : '';
   const identity = [known.brand, known.model].filter((v) => typeof v === 'string' && /[a-z]/i.test(v)).join(' ');
   const search = fields
     ? ` Confirme a variante pelo título ("${title.slice(0, 180)}")${identity ? ` e pela identificação ("${identity.slice(0, 100)}")` : ''}. Busque também no manual ou datasheet. `
@@ -325,8 +366,8 @@ export function webPrompt(category: CategoryId, title: string, fields?: readonly
         category === 'ssd' ? 'Use a mesma capacidade e o mesmo código do SSD. ' :
         category === 'case' ? 'Procure folgas da GPU e do cooler e posições de radiador na tabela técnica. ' :
         category === 'cpu' ? 'Sem turbo: clock_boost_ghz igual ao clock_base_ghz. ' :
-        category === 'cooler' ? 'tdp_w: o TDP máximo suportado que o fabricante ou as lojas divulgam ("suporta até 250 W"); sem isso, quantos watts as análises mostram que ele dissipa (o menor, se for faixa). ' :
-        category === 'gpu' ? 'Sem boost: clock_boost_mhz igual ao clock_base_mhz. ' : '')
+        category === 'cooler' && keys.some((k) => k.field === 'tdpW') ? 'tdp_w: use o menor valor quando a fonte publicar uma faixa. ' : '')
+      + (fieldSearch ? `${fieldSearch} ` : '')
     : ' ';
   const legend = keys
     .filter((k) => k.options)
@@ -337,13 +378,18 @@ export function webPrompt(category: CategoryId, title: string, fields?: readonly
   const rules = 'Não invente: o que não achar fica null. Se o produto não tem o recurso (sem Wi-Fi, sem conector de 16 pinos, sem suporte a radiador), responda "Não", 0, false ou []; null só quando não souber. ' +
     'Números sem unidade; listas com os itens. confianca: alta, media ou baixa. ' +
     (legend ? `Opções: ${legend}. ` : '');
-  // Segunda tentativa, um campo só: a pergunta direta, como uma pessoa faria ("qual o TDP suportado do cooler X?"), em todas as fontes.
-  // No JSON de vários campos a IA devolvia null para o que acha quando perguntado sozinho.
-  const only = single && keys.length === 1 ? keys[0]! : undefined;
+  // Se só falta um dado de GPU, já começa com a pergunta direta. Na segunda tentativa, muda os termos de busca.
+  const only = (single || category === 'gpu') && keys.length === 1 ? keys[0]! : undefined;
   if (only) {
     const label = ASK_AS[only.field] ?? SHEET_FIELDS[category].find((f) => f.key === only.field)?.label ?? only.key;
+    const sources = category !== 'gpu'
+      ? 'Busque no site do fabricante, no TechPowerUp, em análises e em fichas técnicas de lojas.'
+      : GPU_BOARD_FIELDS.has(only.field)
+        ? 'Busque no site do fabricante, em análises e em fichas técnicas de lojas.'
+        : 'Responda pelo site do fabricante ou, no que ele não divulgar, pelo TechPowerUp.';
     return (
-      `${label} ${NOUN[category]} ${name}: ${only.type === 'bool' ? 'tem ou não?' : 'qual é?'} Busque no site do fabricante, no TechPowerUp, em análises e em fichas técnicas de lojas.${search}` +
+      `${label} ${NOUN[category]} ${name}: ${only.type === 'bool' ? 'tem ou não?' : 'qual é?'} ${sources}${search}` +
+      (single && category === 'gpu' ? 'Tente também uma consulta em inglês com o código exato e apenas o termo técnico do campo. ' : '') +
       rules +
       'Responda em uma frase e termine com este JSON preenchido, válido: ' +
       template
@@ -430,6 +476,11 @@ export function acceptWebValue(k: WebKey, v: unknown): SheetValue | undefined {
   }
   if (k.type === 'bool') {
     if (typeof v === 'number') return v > 0;
+    if ((k.field === 'xmp' || k.field === 'expo') && typeof v === 'string') {
+      const profile = k.field === 'xmp' ? 'xmp' : 'expo';
+      const absent = new RegExp(`^(?:no|sem|without|n[aã]o (?:suporta|tem|possui))\\s+(?:(?:intel|amd)\\s+)?${profile}\\b|^(?:(?:intel|amd)\\s+)?${profile}\\s*(?:[:–-]\\s*)?(?:not supported|unsupported|n[aã]o suportado|no)\\b`, 'i');
+      if (absent.test(v.trim())) return false;
+    }
     if (typeof v === 'string' && k.truthy?.test(v) && !NO.test(v.trim())) return true;
   }
   if (k.type === 'list') {

@@ -13,3 +13,12 @@ it('liga dias consecutivos e deixa lacunas entre leituras distantes e após a ú
     [Date.parse(last), Date.parse(last)],
   ]);
 });
+
+it('mantém o preço à vista e o preço com cupom no mesmo registro do gráfico', () => {
+  const at = '2026-11-25T20:31:18.198Z';
+  const coupon = { code: 'TESTE10', percent: 10 };
+  const points = [{ at, priceCash: 4999.99, effectiveCash: 4499.99, inStock: true, coupon }];
+  expect(toSeries({ store: 's1', sku: '459936', points })?.steps).toMatchObject([
+    { priceCash: 4999.99, price: 4499.99, coupon, at },
+  ]);
+});

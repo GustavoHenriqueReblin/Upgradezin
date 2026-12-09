@@ -145,8 +145,8 @@ export function recordSweepPage(db: Db, run: SweepPageRun): { saved: number; lis
   // Esgotado só atualiza o anúncio que já existe (não cria anúncio novo de produto que não dá para
   // comprar), menos na volta completa, que serve para popular o banco com tudo o que a loja tem.
   const keep = full ? offers : offers.filter((o) => o.inStock || hasListing(db, store, o.storeSku));
-  saveCollection(db, { store, category, offers: keep, at });
   const started = inProgress(prev) && prev.startedAt ? prev.startedAt : at;
+  const saved = saveCollection(db, { store, category, offers: keep, at, sweepStartedAt: started }).length;
   // Volta começada antes de o início ser guardado: não dá para saber o que ela já viu, então o fim
   // dela não marca nada como esgotado (antes, marcava tudo o que não estava na última página).
   const capped = inProgress(prev) && (!!prev.capped || !prev.startedAt);
@@ -163,7 +163,7 @@ export function recordSweepPage(db: Db, run: SweepPageRun): { saved: number; lis
     if (capped || atCap) recordSweepIncomplete(db, store, category, at);
     else saveState(db, store, category, { page: 1, doneAt: at });
   }
-  return { saved: keep.length, listEnded, roundDone: listEnded && path + 1 >= paths, incomplete: capped || atCap, outOfStock, repeated };
+  return { saved, listEnded, roundDone: listEnded && path + 1 >= paths, incomplete: capped || atCap, outOfStock, repeated };
 }
 
 export function recordSweepIncomplete(db: Db, store: StoreId, category: CategoryId, at: string): void {
