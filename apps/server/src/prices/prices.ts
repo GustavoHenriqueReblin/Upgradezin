@@ -22,20 +22,31 @@ interface HistoryRow extends LastPoint {
 }
 
 const CHECK_WINDOW_MS = 24 * 3_600_000;
+const EXTREME_CHECK_MIN_MS = 12 * 3_600_000;
 
-function unexplainedJump(previous: Offer, next: Offer): boolean {
-  if (!previous.inStock || !next.inStock || previous.priceCash <= 0) return false;
+function priceBaseline(db: Db) {
+  const lastInStock = db.prepare('SELECT price_cash, promo FROM price_points WHERE listing_id = ? AND in_stock = 1 ORDER BY at DESC LIMIT 1');
+  return (id: number, current: Offer): Pick<Offer, 'priceCash' | 'promo'> | undefined => {
+    if (current.inStock) return current;
+    const row = lastInStock.get(id) as Pick<LastPoint, 'price_cash' | 'promo'> | undefined;
+    return row && { priceCash: row.price_cash, promo: row.promo ? JSON.parse(row.promo) as Offer['promo'] : undefined };
+  };
+}
+
+function unexplainedJump(previous: Pick<Offer, 'priceCash' | 'promo'> | undefined, next: Offer): number | undefined {
+  if (!previous || previous.priceCash <= 0) return undefined;
   const delta = Math.abs(next.priceCash - previous.priceCash);
-  return delta >= 500 && delta / previous.priceCash >= 0.2 &&
-    JSON.stringify(previous.promo) === JSON.stringify(next.promo);
+  if (delta < 500 || delta / previous.priceCash < 0.2 || JSON.stringify(previous.promo) !== JSON.stringify(next.promo)) return undefined;
+  return Math.max(next.priceCash, previous.priceCash) / Math.min(next.priceCash, previous.priceCash);
 }
 
 /** A busca transmite páginas antes de gravá-las. Mantém o salto fora dessa prévia também. */
 export function previewPrices(db: Db, store: StoreId, offers: Offer[]): Offer[] {
-  const find = db.prepare('SELECT offer FROM listings WHERE store = ? AND store_sku = ?');
+  const find = db.prepare('SELECT id, offer FROM listings WHERE store = ? AND store_sku = ?');
+  const baseline = priceBaseline(db);
   return offers.filter((offer) => {
-    const row = find.get(store, offer.storeSku) as { offer: string } | undefined;
-    return !row || !unexplainedJump(JSON.parse(row.offer) as Offer, offer);
+    const row = find.get(store, offer.storeSku) as { id: number; offer: string } | undefined;
+    return !row || !offer.inStock || !unexplainedJump(baseline(row.id, JSON.parse(row.offer) as Offer), offer);
   });
 }
 
@@ -52,6 +63,7 @@ export function saveCollection(db: Db, run: {
 }): Offer[] {
   const { store, category, offers, at } = run;
   const findListing = db.prepare('SELECT id, offer FROM listings WHERE store = ? AND store_sku = ?');
+  const baseline = priceBaseline(db);
   const pending = db.prepare("SELECT at, offer FROM price_checks WHERE listing_id = ? AND status = 'pending'");
   const resolveCheck = db.prepare("UPDATE price_checks SET status = ? WHERE listing_id = ? AND status = 'pending'");
   const queueCheck = db.prepare("INSERT OR IGNORE INTO price_checks VALUES (?, ?, ?, 'pending')");
@@ -80,11 +92,14 @@ export function saveCollection(db: Db, run: {
       if (current) {
         const check = pending.get(current.id) as { at: string; offer: string } | undefined;
         if (check && check.at > at) continue;
-        if (unexplainedJump(JSON.parse(current.offer) as Offer, o)) {
+        const jump = o.inStock && unexplainedJump(baseline(current.id, JSON.parse(current.offer) as Offer), o);
+        if (jump) {
           const age = check ? Date.parse(at) - Date.parse(check.at) : 0;
           const samePrice = check && (JSON.parse(check.offer) as Offer).priceCash === o.priceCash;
           const fromEarlierSweep = !run.sweepStartedAt || (check && check.at < run.sweepStartedAt);
-          if (!(run.confirmJumps !== false && samePrice && fromEarlierSweep && age > 0 && age <= CHECK_WINDOW_MS)) {
+          // Extremos precisam persistir por mais tempo para evitar confirmar um pico em duas voltas seguidas.
+          const oldEnough = age > 0 && (jump < 2 || age >= EXTREME_CHECK_MIN_MS);
+          if (!(run.confirmJumps !== false && samePrice && fromEarlierSweep && oldEnough && age <= CHECK_WINDOW_MS)) {
             if (!check || (age > 0 && (!samePrice || age > CHECK_WINDOW_MS))) {
               resolveCheck.run('discarded', current.id);
               queueCheck.run(current.id, at, json);

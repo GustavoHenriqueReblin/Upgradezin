@@ -194,7 +194,9 @@ export function collectSweepPage(
         offers: r.offers,
         at: new Date().toISOString(),
       });
-      logAttempt(base, t0, { count: r.offers.length, ...(done.repeated && { err: new CategoryPaginationError('A página repetiu os anúncios já lidos.') }) });
+      const paginationError = done.repeated ? 'A página repetiu os anúncios já lidos.'
+        : done.empty ? 'A página não trouxe ofertas reconhecidas da categoria.' : undefined;
+      logAttempt(base, t0, { count: r.offers.length, ...(paginationError && { err: new CategoryPaginationError(paginationError) }) });
       return { read: r.offers.length, ...done };
     } catch (err) {
       if (!didNotRun(err, signal)) logAttempt(base, t0, { count: 0, err });

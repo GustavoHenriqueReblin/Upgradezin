@@ -127,7 +127,9 @@ export interface SweepPageRun {
  * aconteceu: quantas ofertas gravou, se a lista do caminho acabou, se a volta acabou e quantos
  * anúncios passaram a "sem estoque" no fim dela.
  */
-export function recordSweepPage(db: Db, run: SweepPageRun): { saved: number; listEnded: boolean; roundDone: boolean; incomplete: boolean; outOfStock: number; repeated: boolean } {
+export function recordSweepPage(db: Db, run: SweepPageRun): {
+  saved: number; listEnded: boolean; roundDone: boolean; incomplete: boolean; outOfStock: number; repeated: boolean; empty: boolean;
+} {
   const { store, category, path, paths, page, totalPages, inStock, offers, at } = run;
   const prev = sweepState(db, store, category);
   // Página que só traz o que esta volta já viu (a loja devolveu de novo uma página anterior): a lista
@@ -150,8 +152,10 @@ export function recordSweepPage(db: Db, run: SweepPageRun): { saved: number; lis
   // Volta começada antes de o início ser guardado: não dá para saber o que ela já viu, então o fim
   // dela não marca nada como esgotado (antes, marcava tudo o que não estava na última página).
   const capped = inProgress(prev) && (!!prev.capped || !prev.startedAt);
-  const atCap = repeated || (page >= maxPages && page < totalPages && (full || inStock > 0));
-  const listEnded = repeated || (!full && inStock === 0) || page >= totalPages || page >= maxPages;
+  // Estoque nos cards brutos permite seguir após o filtro de categoria. Na S3, o "Ver mais" já produziu falsos fins sem ofertas.
+  const empty = offers.length === 0 && (inStock === 0 || store === 's3');
+  const atCap = empty || repeated || (page >= maxPages && page < totalPages && (full || inStock > 0));
+  const listEnded = empty || repeated || (!full && inStock === 0) || page >= totalPages || page >= maxPages;
   const mode = full ? { full: true } : {};
   let outOfStock = 0;
   if (!listEnded) {
@@ -163,7 +167,7 @@ export function recordSweepPage(db: Db, run: SweepPageRun): { saved: number; lis
     if (capped || atCap) recordSweepIncomplete(db, store, category, at);
     else saveState(db, store, category, { page: 1, doneAt: at });
   }
-  return { saved, listEnded, roundDone: listEnded && path + 1 >= paths, incomplete: capped || atCap, outOfStock, repeated };
+  return { saved, listEnded, roundDone: listEnded && path + 1 >= paths, incomplete: capped || atCap, outOfStock, repeated, empty };
 }
 
 export function recordSweepIncomplete(db: Db, store: StoreId, category: CategoryId, at: string): void {

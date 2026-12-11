@@ -73,8 +73,21 @@ describe('rotina de preços pelas páginas de categoria', () => {
   it('a lista acaba na primeira página sem nada em estoque (as lojas listam os em estoque primeiro)', () => {
     const db = openDb(':memory:');
     page(db, 'psu', 1, 20, [offer('1', 400)], T0);
-    expect(page(db, 'psu', 2, 20, [], T0 + 1, { inStock: 0 })).toMatchObject({ roundDone: true });
+    expect(page(db, 'psu', 2, 20, [offer('2', 500, { inStock: false })], T0 + 1, { inStock: 0 })).toMatchObject({ roundDone: true });
     expect(sweepState(db, 's1', 'psu').doneAt).toBe(iso(T0 + 1));
+  });
+
+  it('página final vazia não confirma o fim da categoria nem baixa os anúncios ausentes', () => {
+    const db = openDb(':memory:');
+    const s3 = { store: 's3' as const };
+    const inS3 = (sku: string) => offer(sku, 500, s3);
+    page(db, 'psu', 1, 1, [inS3('a'), inS3('b')], T0 - 25 * H, s3);
+    page(db, 'psu', 1, 2, [inS3('a')], T0, s3);
+    expect(page(db, 'psu', 2, 2, [], T0 + 1, { ...s3, inStock: 0 })).toMatchObject({ roundDone: true, incomplete: true, outOfStock: 0 });
+    expect(sweepState(db, 's3', 'psu')).toEqual({ page: 1, doneAt: iso(T0 - 25 * H), partialAt: iso(T0 + 1) });
+    expect(inStockOf(db, 'b')).toBe(true);
+    expect(priceHistory(db, 's3', 'b').map(p => p.inStock)).toEqual([true]);
+    db.close();
   });
 
   it('só cria anúncio do que está em estoque; o esgotado só atualiza o anúncio que já existe', () => {
@@ -118,8 +131,9 @@ describe('rotina de preços pelas páginas de categoria', () => {
   it('volta completa: teto de páginas próprio, maior que o da rotina', () => {
     const db = openDb(':memory:');
     restartSweep(db, 's1', 'psu', { full: true });
-    expect(page(db, 'psu', 25, 300, [], T0, { inStock: 0 })).toMatchObject({ listEnded: false });
-    expect(page(db, 'psu', FULL_SWEEP_MAX_PAGES, 300, [], T0 + 1, { inStock: 0 })).toMatchObject({ roundDone: true, incomplete: true, outOfStock: 0 });
+    expect(page(db, 'psu', 25, 300, [offer('esgotado-25', 500, { inStock: false })], T0, { inStock: 0 })).toMatchObject({ listEnded: false });
+    expect(page(db, 'psu', FULL_SWEEP_MAX_PAGES, 300, [offer('esgotado-200', 500, { inStock: false })], T0 + 1, { inStock: 0 }))
+      .toMatchObject({ roundDone: true, incomplete: true, outOfStock: 0 });
     expect(sweepState(db, 's1', 'psu')).toEqual({ page: 1, partialAt: iso(T0 + 1) });
   });
 
@@ -153,8 +167,8 @@ describe('rotina de preços pelas páginas de categoria', () => {
   it('teto de páginas ainda com itens em estoque: termina a volta sem marcar nada como esgotado (o resto não foi lido)', () => {
     const db = openDb(':memory:');
     page(db, 'psu', 1, 1, [offer('a', 400), offer('b', 500)], T0);
-    page(db, 'psu', 1, 40, [], T0 + 25 * H, { maxPages: 2 });
-    expect(page(db, 'psu', 2, 40, [], T0 + 25 * H + 1, { maxPages: 2 })).toMatchObject({ roundDone: true, outOfStock: 0 });
+    page(db, 'psu', 1, 40, [offer('c', 450)], T0 + 25 * H, { maxPages: 2 });
+    expect(page(db, 'psu', 2, 40, [offer('d', 500)], T0 + 25 * H + 1, { maxPages: 2 })).toMatchObject({ roundDone: true, outOfStock: 0 });
     expect(inStockOf(db, 'a')).toBe(true);
   });
 

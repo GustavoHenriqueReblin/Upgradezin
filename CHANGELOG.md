@@ -4,6 +4,9 @@ Mudanças de cada versão. Versões no formato `MAIOR.MENOR.CORREÇÃO`: enquant
 
 ## [Não lançado]
 
+- Uma página de categoria sem ofertas reconhecidas deixa a varredura incompleta e preserva o estoque dos anúncios ausentes.
+- A validação de saltos de preço usa o último valor em estoque também na reposição. Quando o maior dos preços é pelo menos o dobro do menor, a confirmação exige nova varredura entre 12 e 24 horas após a primeira leitura.
+
 - Ao atualizar o leitor de fichas ou de respostas da web, o servidor relê o material salvo e devolve à busca os campos que continuaram em aberto, uma vez por atualização.
 
 - Processadores e placas de vídeo esgotados recebem nota no comparador quando há desempenho estimado e preço salvo. O último preço registrado entra na ordenação e na comparação de preços e aparece com um ícone de alerta junto da indicação de falta de estoque.

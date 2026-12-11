@@ -67,6 +67,25 @@ describe('preços no banco', () => {
     db.close();
   });
 
+  it('compara a volta ao estoque com o último preço comprável e exige 12 horas para um salto de pelo menos o dobro', () => {
+    const { db } = setup();
+    const at = (hour: string) => `2026-12-03T${hour}:00.000Z`;
+    const save = (hour: string, price: number, inStock = true, sweep = hour) =>
+      saveCollection(db, { store: 's1', category: 'psu', offers: [offer('1', price, { inStock })], at: at(hour), sweepStartedAt: at(sweep) });
+    save('00:00', 799.99);
+    save('01:00', 2699.99, false);
+    expect(previewPrices(db, 's1', [offer('1', 2699.99)])).toEqual([]);
+    expect(save('02:00', 2699.99)).toEqual([]);
+    expect(save('03:00', 2699.99)).toEqual([]);
+    expect(save('08:00', 799.99)).toHaveLength(1);
+    expect(priceHistory(db, 's1', '1').filter(p => p.inStock).map(p => p.priceCash)).toEqual([799.99, 799.99]);
+    expect(save('09:00', 2699.99)).toEqual([]);
+    expect(save('21:00', 2699.99, true, '09:00')).toEqual([]);
+    expect(save('21:01', 2699.99)).toHaveLength(1);
+    expect(priceHistory(db, 's1', '1').at(-1)).toMatchObject({ priceCash: 2699.99, inStock: true });
+    db.close();
+  });
+
   it('guarda o código de barras e o part number que a loja mostra', () => {
     const { db } = setup();
     saveCollection(db, { store: 's1', category: 'psu', offers: [offer('1', 400, { mpn: 'test-psu-750' }), offer('2', 400)], at: '2026-11-19T10:00:00.000Z' });

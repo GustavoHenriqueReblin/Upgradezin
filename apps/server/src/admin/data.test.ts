@@ -17,7 +17,8 @@ describe('cobertura', () => {
     saveCollection(db, { store: 's2', category: 'gpu', offers: [offer('1'), { ...offer('2'), inStock: false }], at: '2026-11-20T19:00:00.000Z' });
     saveCollection(db, { store: 's2', category: 'gpu', offers: [offer('3')], at: '2026-11-10T19:00:00.000Z' });
     // Placa de vídeo: uma volta completa; processador: na página 2 do 1º caminho e ainda sem anúncio.
-    recordSweepPage(db, { store: 's2', category: 'gpu', path: 0, paths: 1, page: 1, totalPages: 1, maxPages: 40, inStock: 0, offers: [], at: '2026-11-20T18:30:00.000Z' });
+    recordSweepPage(db, { store: 's2', category: 'gpu', path: 0, paths: 1, page: 1, totalPages: 1, maxPages: 40, inStock: 0,
+      offers: [{ ...offer('2'), inStock: false }], at: '2026-11-20T18:30:00.000Z' });
     recordSweepPage(db, { store: 's2', category: 'cpu', path: 0, paths: 2, page: 1, totalPages: 5, maxPages: 40, inStock: 30, offers: [], at: '2026-11-20T19:40:00.000Z' });
     const paths = (store: string, category: string) => (store === 's2' && (category === 'gpu' || category === 'cpu') ? (category === 'cpu' ? 2 : 1) : 0);
     expect(coverage(db, paths, now)).toEqual([
