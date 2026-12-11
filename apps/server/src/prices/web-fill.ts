@@ -29,7 +29,7 @@ import { getDb } from '../db/instance.ts';
 import { backoffInfo, BlockedError, jitter, withStore } from '../pace.ts';
 import { ACTIVE_STORES } from '../stores.ts';
 import { withBrowserSession } from './collect.ts';
-import { catalogProducts, ready, SHEET_SCOPE_DAYS } from './sheets.ts';
+import { catalogProducts, readerStamp, ready, SHEET_SCOPE_DAYS } from './sheets.ts';
 
 /**
  * Busca na web: completa o que nenhuma página das lojas nem o título trouxe. Para cada produto "só a
@@ -368,13 +368,13 @@ export function rereadWebAnswers(db: Db, force = false): { changed: number; requ
 }
 
 /**
- * A pergunta mudou (WEB_PROMPT_VERSION): os campos que a web deixou sem valor voltam a ela uma vez, com a pergunta nova. Vale para
+ * A pergunta ou um leitor mudou: depois da releitura, os campos que a web deixou sem valor voltam a ela uma vez. Vale para
  * todo produto, não só para o que já está em "precisa de você": o que ainda tinha um campo novo a perguntar (código do chip) não
  * estava lá na hora, e o campo antigo sem resposta ficava para uma pessoa depois. Os que a web respondeu ficam; a ficha completada à
  * mão fica como está. Devolve quantos produtos voltaram.
  */
 export function requeueHumanReview(db: Db, now = Date.now(), force = false): number {
-  const stamp = String(WEB_PROMPT_VERSION);
+  const stamp = JSON.stringify([WEB_PROMPT_VERSION, WEB_PARSER_VERSION, readerStamp()]);
   if (!force && getMeta(ready(db), 'web-prompt') === stamp) return 0;
   const since = webSince(now);
   const unanswered = db.prepare('DELETE FROM sheet_web WHERE product_key = ? AND field = ? AND value IS NULL');

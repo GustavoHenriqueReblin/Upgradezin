@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Gauge, Plus, Tag, Trash2, Trophy, Wallet, X } from 'lucide-react';
+import { ChevronDown, Gauge, Plus, Tag, Trash2, TriangleAlert, Trophy, Wallet, X } from 'lucide-react';
 import { budgetIgpuScore, CATEGORY_DEFS, cpuNeeded, cpuScore, CPU_BOUND, GPU_BOUND, gpuPerf, productPath, resolutionOf, RES_LABEL, sheetRows,
   type CategoryId, type PcProfile, type ProductPage, type SheetValues } from '@upgradezin/shared';
 import { compareKeys, compareUrl, comparisonComputer, comparisonCpuCompatibility, comparisonName, fetchProduct, groupComparison, rankComparison, relativeGain, sameKeys,
@@ -206,7 +206,8 @@ function ComparisonGroup({ category, pages, pc, sort, onRemove }: {
   category: CategoryId; pages: ProductPage[]; pc: PcProfile | null; sort: ComparisonSort; onRemove?: (page: ProductPage) => void;
 }) {
   const performance = category === 'cpu' || category === 'gpu';
-  const { ranked, topScore, topValue, lowestPrice, bestOverall } = rankComparison(pages, sort);
+  const { ranked, topScore, topValue, lowestPrice, lowestComparisonPrice, bestOverall } = rankComparison(pages, sort);
+  const usesSavedPrices = ranked.some(({ savedPrice }) => savedPrice !== undefined);
   const specs = ranked.map(({ page }) => sheetRows(category, page.values));
   const names = ranked.map(({ page, specs }) => comparisonName(page, specs));
   const monitor = [...(pc?.monitors ?? [])].sort((a, b) => (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0))[0];
@@ -252,8 +253,8 @@ function ComparisonGroup({ category, pages, pc, sort, onRemove }: {
       { label: 'Pontos por R$ 1.000', cells: ranked.map(({ value }) => value === undefined ? absent : number.format(value)) },
       ...(pages.length > 1 ? [{ label: 'Custo-benefício vs. melhor valor', cells: ranked.map(({ value }) => delta(value, topValue)) }] : []),
     ] : []),
-    ...(pages.length > 1 && Number.isFinite(lowestPrice) ? [{ label: 'Preço vs. mais barata', cells: ranked.map(({ price }) => {
-      const difference = relativeGain(price, lowestPrice);
+    ...(pages.length > 1 && Number.isFinite(lowestComparisonPrice) ? [{ label: 'Preço vs. mais barata', cells: ranked.map(({ price, savedPrice }) => {
+      const difference = relativeGain(price ?? savedPrice, lowestComparisonPrice);
       return difference === undefined ? absent : `${percent.format(difference)}%`;
     }) }] : []),
     ...(pc && performance ? [
@@ -278,7 +279,7 @@ function ComparisonGroup({ category, pages, pc, sort, onRemove }: {
   return (
     <section className="space-y-3">
       <p className="text-sm text-zinc-600 dark:text-zinc-400">{performance
-        ? 'Nota relativa ao grupo: 75% desempenho estimado em jogos e 25% desempenho por real. A nota requer índice e preço em estoque.'
+        ? 'Nota relativa ao grupo: 75% desempenho estimado em jogos e 25% desempenho por real. Sem estoque, a nota usa o último preço registrado, quando disponível.'
         : 'Ordenadas pelo menor preço à vista em estoque.'}</p>
       <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900" tabIndex={0} role="region" aria-label={CATEGORY_DEFS[category].name}>
         <table className="w-full table-fixed text-sm" style={tableWidth}>
@@ -286,7 +287,7 @@ function ComparisonGroup({ category, pages, pc, sort, onRemove }: {
           <thead>
             <tr className="bg-zinc-100 text-left align-top dark:bg-zinc-800/80">
               <th scope="col" className="p-4">Classificação</th>
-              {ranked.map(({ page, overall, score, value, price, best }, index) => (
+              {ranked.map(({ page, overall, score, value, price, best, savedPrice }, index) => (
                 <th key={page.key} scope="col" className={`space-y-2 border-l border-zinc-200 p-4 dark:border-zinc-800 ${index === 0 ? 'bg-accent-500/10' : ''}`}>
                   <span className="flex items-start justify-between gap-2">
                     <span className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400">{index + 1}º Lugar</span>
@@ -308,10 +309,15 @@ function ComparisonGroup({ category, pages, pc, sort, onRemove }: {
                     ? <a href={best.url} onClick={() => trackActivity({ screen: 'compare', action: 'offer', category, store: best.store, product: page.key })}
                         target="_blank" rel="noreferrer" className="block font-semibold tabular-nums hover:underline">{brl(price)}</a>
                     : <span className="block text-xs font-normal text-zinc-500">Sem oferta em estoque da própria loja</span>}
+                  {savedPrice !== undefined && <span className="flex items-start gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-300"
+                    title="Preço de referência de uma oferta esgotada">
+                    <TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    Último preço registrado: {brl(savedPrice)}
+                  </span>}
                   {ranked.length > 1 && <div className="flex flex-wrap gap-1.5">
                     {overall !== undefined && overall === bestOverall && <Winner icon={Trophy} tone="orange">Melhor nota</Winner>}
                     {score !== undefined && score === topScore && <Winner icon={Gauge} tone="orange">Mais rápida</Winner>}
-                    {price !== undefined && price === lowestPrice && <Winner icon={Tag} tone="green">Menor preço</Winner>}
+                    {price !== undefined && price === lowestPrice && <Winner icon={Tag} tone="green">{usesSavedPrices ? 'Menor preço em estoque' : 'Menor preço'}</Winner>}
                     {value !== undefined && value === topValue && <Winner icon={Wallet} tone="green">Melhor custo-benefício</Winner>}
                   </div>}
                 </th>

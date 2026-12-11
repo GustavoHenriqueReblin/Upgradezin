@@ -4,6 +4,10 @@ Mudanças de cada versão. Versões no formato `MAIOR.MENOR.CORREÇÃO`: enquant
 
 ## [Não lançado]
 
+- Ao atualizar o leitor de fichas ou de respostas da web, o servidor relê o material salvo e devolve à busca os campos que continuaram em aberto, uma vez por atualização.
+
+- Processadores e placas de vídeo esgotados recebem nota no comparador quando há desempenho estimado e preço salvo. O último preço registrado entra na ordenação e na comparação de preços e aparece com um ícone de alerta junto da indicação de falta de estoque.
+
 - O histórico mostra separadamente o preço à vista e o desconto do cupom, com hora e promoção na leitura. Saltos de pelo menos R$ 500 e 20%, entre ofertas em estoque sem mudança de promoção, só entram no preço e nos alertas após confirmação na varredura.
 
 - A busca na web usa o código exato da variante e termos de datasheet para alimentação e medidas de placas de vídeo, perfis XMP/EXPO, NAND, DRAM, geração PCIe e durabilidade de SSDs. Diferencia capacidade térmica de pontuação de cooler. O leitor recupera formatos antes rejeitados e as lacunas que seguem abertas voltam à fila na atualização.

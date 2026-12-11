@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Offer } from '@upgradezin/shared';
 import { usePageLoader } from '../browser.ts';
-import { openDb, type Db } from '../db/db.ts';
+import { openDb, setMeta, type Db } from '../db/db.ts';
 import { getDb } from '../db/instance.ts';
 import { useBackoffStorage } from '../pace.ts';
 import { useStoreStorage } from '../stores.ts';
 import { saveCollection } from './prices.ts';
-import { webKeys, webPrompt } from '@upgradezin/shared';
+import { WEB_PARSER_VERSION, WEB_PROMPT_VERSION, webKeys, webPrompt } from '@upgradezin/shared';
 import { listSheetProducts } from '../admin/sheets.ts';
-import { catalogProducts, productSheet, savePage, setManualSheet, setSheetCompletion, sheetCoverage } from './sheets.ts';
+import { catalogProducts, productSheet, readerStamp, savePage, setManualSheet, setSheetCompletion, sheetCoverage } from './sheets.ts';
 import { askNextNow, askWeb, clearWebPause, EMPTY_RETRY_MS, EMPTY_TRIES, googlePage, googleUrl, requeueHumanReview, rereadWebAnswers, webAnswers, webFillStatus, webQueue } from './web-fill.ts';
 
 afterEach(() => {
@@ -170,7 +170,12 @@ describe('busca na web: fila, resposta e o que entra na ficha', () => {
     db.close();
   });
 
-  it('com a web já perguntada de todos os campos em aberto, o produto vai para "precisa de você"; com a pergunta nova, volta à web uma vez', () => {
+  it.each([
+    ['pergunta antiga', JSON.stringify([WEB_PROMPT_VERSION - 1, WEB_PARSER_VERSION, readerStamp()])],
+    ['leitor de respostas antigo', JSON.stringify([WEB_PROMPT_VERSION, WEB_PARSER_VERSION - 1, readerStamp()])],
+    ['leitor de fichas antigo', JSON.stringify([WEB_PROMPT_VERSION, WEB_PARSER_VERSION, 'leitor antigo'])],
+    ['marcador anterior à mudança', String(WEB_PROMPT_VERSION)],
+  ])('devolve campos em aberto à web uma vez com %s', (_, previousStamp) => {
     const db = openDb(':memory:');
     const offer = { store: 's1', storeSku: 'g', title: 'Placa de Video Marca GeForce GTX 750 Ti, 4GB', url: 'https://s1.example/g', priceCash: 500, inStock: true, specs: {}, modelKey: 'g', collectedAt: '' } as Offer;
     saveCollection(db, { store: 's1', category: 'gpu', offers: [offer], at: new Date().toISOString() });
@@ -184,12 +189,13 @@ describe('busca na web: fila, resposta e o que entra na ficha', () => {
     const [after] = catalogProducts(db, 'gpu', '2000-01-01');
     expect(after!.gaps).toContain('silicon'); // continua vazio (a web respondeu null)
     expect(after!.needsHuman).toBe(true);
-    // Um campo que a web respondeu fica; a pergunta mudou: os sem valor voltam à fila uma vez (e só uma).
+    // Um campo que a web respondeu fica. Só os campos que continuam em aberto voltam à fila.
     db.prepare(`INSERT INTO sheet_web (product_key, field, category, title, question, answer, value, status, store, asked_at) VALUES (?, 'chip', 'gpu', 't', 'q', '{}', '"GM107"', 'ok', 's1', '2026-11-25')`).run(before!.key);
     // A página da loja já informou a memória. O null antigo da web não representa uma lacuna atual.
     expect(after!.values.vramGb).toBe(4);
     insert.run(before!.key, 'vramGb');
-    expect(requeueHumanReview(db, Date.now(), true)).toBe(1);
+    setMeta(db, 'web-prompt', previousStamp);
+    expect(requeueHumanReview(db)).toBe(1);
     expect(db.prepare('SELECT field FROM sheet_web WHERE product_key = ? ORDER BY field').all(before!.key)).toEqual([{ field: 'chip' }, { field: 'vramGb' }]);
     expect(webQueue(db).map((q) => q.key)).toContain(before!.key);
     expect(requeueHumanReview(db)).toBe(0); // a mesma versão: não repete

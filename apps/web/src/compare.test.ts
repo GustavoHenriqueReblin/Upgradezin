@@ -114,6 +114,21 @@ it('calcula desempenho por real com o preço à vista da própria loja em estoqu
   expect(relativeGain(100, undefined)).toBeUndefined();
 });
 
+it('usa o preço salvo mais recente de oferta própria esgotada na nota, sem tratá-lo como preço de compra', () => {
+  const offer = { store: 's1', inStock: false, priceCash: 6999.99, collectedAt: '2026-12-11T10:00:00Z',
+    specs: { gpuModel: 'RTX 4070 Ti Super' } } as Offer;
+  const page: ProductPage = { key: 'gpu:1', category: 'gpu', title: 'RTX 4070 Ti Super', values: {}, offers: [
+    { ...offer, priceCash: 5000, collectedAt: '2026-12-10T10:00:00Z' }, offer,
+    { ...offer, priceCash: 3000, marketplace: true, collectedAt: '2026-12-11T11:00:00Z' },
+    { ...offer, priceCash: 0, collectedAt: '2026-12-11T12:00:00Z' },
+  ] };
+  const { ranked, lowestPrice, lowestComparisonPrice } = rankComparison([page]);
+  expect(ranked[0]).toMatchObject({ score: 212, savedPrice: 6999.99, price: undefined, best: undefined, overall: 100 });
+  expect(ranked[0]?.value).toBeCloseTo(212 / 6999.99 * 1000);
+  expect(lowestPrice).toBe(Infinity);
+  expect(lowestComparisonPrice).toBe(6999.99);
+});
+
 it('classifica por nota ponderada e deixa peças sem dados completos sem nota', () => {
   const gpu = (key: string, gpuModel: string, priceCash: number, inStock = true): ProductPage => ({
     key, category: 'gpu', title: key, values: {},
@@ -121,7 +136,7 @@ it('classifica por nota ponderada e deixa peças sem dados completos sem nota', 
   });
   const value = gpu('valor', 'RX 6600', 950);
   const fast = gpu('veloz', 'RTX 4070', 3000);
-  const unavailable = gpu('esgotada', 'RTX 4090', 3000, false);
+  const unavailable = gpu('esgotada', 'RTX 4090', 0, false);
   const { ranked, topScore, topValue, lowestPrice } = rankComparison([value, unavailable, fast]);
   expect(ranked.map(({ page }) => page.key)).toEqual(['veloz', 'valor', 'esgotada']);
   expect(ranked[0]?.overall).toBeCloseTo(75 * ranked[0]!.score! / topScore + 25 * ranked[0]!.value! / topValue);
@@ -131,6 +146,23 @@ it('classifica por nota ponderada e deixa peças sem dados completos sem nota', 
   expect(rankComparison([fast, unavailable, value], 'price').ranked.map(({ page }) => page.key)).toEqual(['valor', 'veloz', 'esgotada']);
   expect(rankComparison([value, fast, unavailable], 'score').ranked.map(({ page }) => page.key)).toEqual(['esgotada', 'veloz', 'valor']);
   expect(rankComparison([fast, unavailable, value], 'value').ranked.map(({ page }) => page.key)).toEqual(['valor', 'veloz', 'esgotada']);
+});
+
+it('ordena a RTX 4070 Super esgotada pelo preço registrado mais recente e pelo valor calculado', () => {
+  const offer = { store: 's2', inStock: false, priceCash: 6199.99, collectedAt: '2026-12-11T04:52:06.229Z',
+    specs: { gpuModel: 'RTX 4070 Super' } } as Offer;
+  const prime: ProductPage = { key: 'gpu:PRIMERTX4070SO12G', category: 'gpu', title: 'RTX 4070 Super Prime', values: {}, offers: [
+    { ...offer, store: 's3', priceCash: 5399.90, collectedAt: '2026-11-20T23:36:52.854Z' }, offer,
+  ] };
+  const slow: ProductPage = { ...prime, key: 'gpu:5060ti', offers: [{ ...offer, inStock: true, priceCash: 5899.99, specs: { gpuModel: 'RTX 5060 Ti' } }] };
+  const expensive: ProductPage = { ...prime, key: 'gpu:5070', offers: [{ ...offer, inStock: true, priceCash: 6299.99, specs: { gpuModel: 'RTX 5070' } }] };
+  const pages = [slow, expensive, prime];
+  const { ranked, lowestPrice } = rankComparison(pages, 'value');
+  expect(ranked.map(({ page }) => page.key)).toEqual([expensive.key, prime.key, slow.key]);
+  expect(ranked[1]).toMatchObject({ savedPrice: 6199.99, score: 185, overall: expect.any(Number) });
+  expect(ranked[1]?.value).toBeCloseTo(29.84);
+  expect(rankComparison(pages, 'price').ranked.map(({ page }) => page.key)).toEqual([slow.key, prime.key, expensive.key]);
+  expect(lowestPrice).toBe(5899.99);
 });
 
 it('mostra família e modelo em vez do título comercial, quando identificados', () => {

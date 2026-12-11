@@ -34,7 +34,14 @@ export function comparisonMetrics(page: ProductPage) {
   const specs = { ...catalogSpecs, ...withSheetSpecs(page.category, catalogSpecs, page.values) };
   const score = page.category === 'cpu' ? cpuScore(specs, page.values) : page.category === 'gpu' ? gpuPerf(specs) : undefined;
   const price = best ? effectiveCash(best) : undefined;
-  return { specs, score, price, best, value: score && price && price > 0 ? score / price * 1000 : undefined };
+  // Sem oferta comprável, usa a leitura mais recente com preço válido entre as ofertas esgotadas.
+  const saved = !best && (page.category === 'cpu' || page.category === 'gpu')
+    ? main.filter(({ priceCash }) => Number.isFinite(priceCash) && priceCash > 0)
+      .sort((a, b) => (b.collectedAt ?? '').localeCompare(a.collectedAt ?? ''))[0]
+    : undefined;
+  const savedPrice = saved ? effectiveCash(saved) : undefined;
+  const scoringPrice = price ?? savedPrice;
+  return { specs, score, price, best, savedPrice, value: score && scoringPrice && scoringPrice > 0 ? score / scoringPrice * 1000 : undefined };
 }
 
 export type ComparisonSort = 'overall' | 'price' | 'score' | 'value';
@@ -55,12 +62,14 @@ export function rankComparison(pages: ProductPage[], sort: ComparisonSort = 'ove
     overall: entry.score && entry.value ? 75 * entry.score / topScore + 25 * entry.value / topValue : undefined,
   }));
   const bestOverall = Math.max(-1, ...ranked.map(({ overall }) => overall ?? -1));
+  const comparisonPrice = (entry: typeof ranked[number]) => entry.price ?? entry.savedPrice ?? Infinity;
+  const lowestComparisonPrice = Math.min(Infinity, ...ranked.map(comparisonPrice));
   const order = (a: typeof ranked[number], b: typeof ranked[number]) => sort === 'price'
-    ? (a.price ?? Infinity) - (b.price ?? Infinity)
+    ? comparisonPrice(a) - comparisonPrice(b)
     : (b[sort] ?? -1) - (a[sort] ?? -1);
   ranked.sort((a, b) => order(a, b) || (b.overall ?? -1) - (a.overall ?? -1) ||
-    (b.score ?? -1) - (a.score ?? -1) || (a.price ?? Infinity) - (b.price ?? Infinity) || a.page.key.localeCompare(b.page.key));
-  return { ranked, topScore, topValue, lowestPrice, bestOverall };
+    (b.score ?? -1) - (a.score ?? -1) || comparisonPrice(a) - comparisonPrice(b) || a.page.key.localeCompare(b.page.key));
+  return { ranked, topScore, topValue, lowestPrice, lowestComparisonPrice, bestOverall };
 }
 
 export function relativeGain(score?: number, reference?: number): number | undefined {
